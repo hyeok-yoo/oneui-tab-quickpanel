@@ -11,7 +11,7 @@
 <p>
   <a href="https://github.com/hyeok-yoo/oneui-tab-quickpanel"><img src="https://img.shields.io/badge/One%20UI-9.0%2B%20(Android%2017)-1428A0?style=for-the-badge&logo=samsung&logoColor=white" alt="One UI 9.0+" /></a>
   <a href="https://github.com/hyeok-yoo/oneui-tab-quickpanel"><img src="https://img.shields.io/badge/Xposed-LSPosed%20%2F%20Vector-387AFF?style=for-the-badge&logo=android&logoColor=white" alt="LSPosed / Vector" /></a>
-  <a href="https://github.com/hyeok-yoo/oneui-tab-quickpanel/releases"><img src="https://img.shields.io/badge/Release-v0.1.0-0EA5E9?style=for-the-badge" alt="Release v0.1.0" /></a>
+  <a href="https://github.com/hyeok-yoo/oneui-tab-quickpanel/releases"><img src="https://img.shields.io/badge/Release-v0.2.0-0EA5E9?style=for-the-badge" alt="Release v0.2.0" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-GPL--3.0-22C55E?style=for-the-badge" alt="License GPL-3.0" /></a>
 </p>
 
@@ -52,7 +52,7 @@
 - **가로 전용 배치 편집 불가** — 가로 화면에서도 좁은 세로 4열 배치를 그대로 써야 합니다.
 - **산만한 배경 노출** — 작은 팝오버 영역만 블러되고 뒤쪽 홈 화면 위젯·앱이 그대로 노출됩니다.
 
-![순정 One UI 9.0 적용 전](docs/images/before-stock.png)
+![순정 One UI 9.0 적용 전](docs/images/en/before-stock.png)
 
 ---
 

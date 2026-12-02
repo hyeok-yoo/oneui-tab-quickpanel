@@ -4,13 +4,16 @@ import android.content.Context;
 import android.content.res.Configuration;
 import android.graphics.Rect;
 import android.graphics.Region;
-import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
 
 import java.lang.ref.WeakReference;
+import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Supplier;
 
 import de.robv.android.xposed.XC_MethodHook;
@@ -24,91 +27,229 @@ import de.robv.android.xposed.XposedHelpers;
  * currentState 0 = QS, 1 = notifications (SHADE), 2 = sliding. There is no stock
  * side-by-side path (AOSP split shade is compiled out), so:
  *
- *  1. The real state is kept at SHADE, so the notification stack runs its native path
- *     (alpha, touch, empty-space tap, collapse).
- *  2. Every PanelTransitionStateChangeEvent tells QS-side listeners it is QS state, so
- *     the compose QS is drawn fully (alpha 1, slide fraction 0, no duplicate header).
- *  3. Visibility toggles that hide either side are undone.
- *  4. The stack is pinned to the left edge and QS (plus its blur card, detail and
- *     customizer, which follow qsTransitionX) to the right edge.
- *  5. The blur card is sized for QS only; notification cards sit on NotiCard's copy.
- *  6. The window touchable region includes the notification list.
+ *  - State: the real state is kept at SHADE, so the notification stack runs its native path
+ *    (alpha, touch, empty-space tap, collapse), while every PanelTransitionStateChangeEvent
+ *    tells QS-side listeners it is QS state, so the compose QS is drawn fully.
+ *  - Visibility: toggles that hide either side are undone.
+ *  - Position: the stack is pinned to the left edge and QS (plus its blur card, detail and
+ *    customizer, which follow qsTransitionX) to the right edge.
+ *  - Pop-over: the blur card is sized for QS only (notifications sit on NotiCard's copy) and
+ *    the window touchable region includes the notification list.
+ *  - Keyguard: lock screen and non-dual modes get the real state and stock widths back.
  *
  * Dual mode = split enabled, status bar state SHADE (not lock screen), both orientations.
  * In portrait QS keeps its stock width and the notification list takes the rest.
  */
 final class DualShade {
-    static final String SPLIT = "com.android.systemui.shade.SecPanelSplitHelper";
-    static final String POSITION = "com.android.systemui.shade.SecTabletHorizontalPanelPositionHelper";
-    static final String EVENT = "com.android.systemui.shade.PanelTransitionStateChangeEvent";
-    static final String POPOVER = "com.android.systemui.shade.PanelPopOverManager";
-    static final String DEPENDENCY = "com.android.systemui.Dependency";
-    static final String PICKER = "com.android.systemui.qs.SecQSPanelResourcePicker";
+    private static final String SHADE = Stock.SYSTEMUI + ".shade.";
+    private static final String SPLIT = SHADE + "SecPanelSplitHelper";
+    private static final String POSITION = SHADE + "SecTabletHorizontalPanelPositionHelper";
+    private static final String EVENT = SHADE + "PanelTransitionStateChangeEvent";
+    private static final String LISTENER = SHADE + "PanelTransitionStateListener";
+    private static final String CONTAINER = SHADE + "NotificationsQSContainerController";
+    private static final String ANIMATOR = Stock.SYSTEMUI + ".qs.animator.PanelTransitionAnimator";
+    private static final String BAR_STATE_CONTROLLER = Stock.SYSTEMUI + ".statusbar.StatusBarStateControllerImpl";
 
+    private static final int STATE_QS = 0, STATE_SHADE = 1, STATE_SLIDING = 2;
+    /**
+     * On compact tablets (e.g. 8.7" Tab A9) side-by-side in portrait would squeeze the
+     * notification card below usable width; below this portrait width stock is kept.
+     */
+    private static final int MIN_PORTRAIT_WIDTH_DP = 640;
+
+    private static final FieldRef PANEL_EXPANDED = new FieldRef("panelExpanded");
+    private static final FieldRef BAR_STATE_LAZY = new FieldRef("statusBarStateController$delegate");
+    private static final FieldRef COMPOSE_ROOT = new FieldRef("composeRoot");
+    private static final FieldRef SHADE_ROOT = new FieldRef("shadeRootView");
+    private static final FieldRef QS_FRAME = new FieldRef("qsFrame");
+    private static final FieldRef PREVIOUS_TRANSLATION_X = new FieldRef("mPreviousTranslationX");
+    private static final FieldRef QS_TRANSITION_X = new FieldRef("qsTransitionX");
+    private static final ResRef QS_FRAME_ID = new ResRef("qs_frame", "id");
+
+    private static Field fSplitEnabled;
     private static volatile WeakReference<Object> splitRef = new WeakReference<>(null);
-    /** Set while SecPanelSplitHelper.addListener() replays the state to a new listener. */
-    private static final ThreadLocal<String> REGISTERING = new ThreadLocal<>();
-    private static ClassLoader loader;
-    private static Class<?> splitClass;
     private static volatile WeakReference<Object> containerRef = new WeakReference<>(null);
-    private static volatile WeakReference<Object> posHelperRef = new WeakReference<>(null);
+    private static volatile WeakReference<Object> positionRef = new WeakReference<>(null);
+    private static volatile Object barStateController;
     private static volatile int lastBarState = -1;
-    private static Method updateConstraintsMethod;
+    private static Method updateConstraints;
 
-    private static Field fSplitEnabled, fPanelExpanded, fSbscDelegate;
-    private static Field fComposeRoot, fShadeRoot, fQsFrame;
+    // --- state queries -------------------------------------------------------
 
-    private static volatile WeakReference<View> fullBlurRef = new WeakReference<>(null);
-    private static volatile WeakReference<View> fullBlurRootRef = new WeakReference<>(null);
-    private static volatile WeakReference<Object> stockBlurRef = new WeakReference<>(null);
+    static boolean isDual() {
+        try {
+            if (!Prefs.dualShade()) return false;
+            if (fSplitEnabled == null || !fSplitEnabled.getBoolean(null)) return false;
+            Object split = splitRef.get();
+            if (split == null || barState(split) != 0) return false;
+            Object shade = SHADE_ROOT.get(split);
+            if (shade instanceof View) {
+                Configuration cfg = ((View) shade).getResources().getConfiguration();
+                if (cfg.orientation == Configuration.ORIENTATION_PORTRAIT
+                        && cfg.screenWidthDp > 0 && cfg.screenWidthDp < MIN_PORTRAIT_WIDTH_DP) {
+                    return false;
+                }
+            }
+            return true;
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    /** StatusBarState (0 shade, 1 keyguard, 2 shade locked), or -1 if not known yet. */
+    static int statusBarState() {
+        try {
+            Object split = splitRef.get();
+            return split == null ? -1 : barState(split);
+        } catch (Throwable t) {
+            return -1;
+        }
+    }
+
+    /**
+     * Never instantiates anything (this runs during SystemUI start-up): the split helper's
+     * own lazy is used only once it has been initialized.
+     */
+    private static int barState(Object split) {
+        Object controller = barStateController;
+        if (controller == null) {
+            Object lazy = BAR_STATE_LAZY.get(split);
+            if (lazy == null || !(Boolean) XposedHelpers.callMethod(lazy, "isInitialized")) return -1;
+            controller = XposedHelpers.callMethod(lazy, "getValue");
+            if (controller == null) return -1;
+            barStateController = controller;
+        }
+        return (Integer) XposedHelpers.callMethod(controller, "getState");
+    }
+
+    static boolean panelOpen() {
+        return PANEL_EXPANDED.getBool(splitRef.get(), false);
+    }
+
+    static View qsFrame() {
+        Object v = QS_FRAME.get(splitRef.get());
+        return v instanceof View ? (View) v : null;
+    }
+
+    private static View shadeRoot() {
+        Object v = SHADE_ROOT.get(splitRef.get());
+        return v instanceof View ? (View) v : null;
+    }
+
+    private static void remember(Object split) {
+        if (splitRef.get() != split) {
+            splitRef = new WeakReference<>(split);
+            barStateController = null;
+        }
+    }
+
+    // --- install -------------------------------------------------------------
 
     static void install(ClassLoader cl) {
-        loader = cl;
         Class<?> split = XposedHelpers.findClass(SPLIT, cl);
-        splitClass = split;
         fSplitEnabled = XposedHelpers.findFieldIfExists(split, "isEnabled");
-        fPanelExpanded = XposedHelpers.findFieldIfExists(split, "panelExpanded");
-        fSbscDelegate = XposedHelpers.findFieldIfExists(split, "statusBarStateController$delegate");
-        fComposeRoot = XposedHelpers.findFieldIfExists(split, "composeRoot");
-        fShadeRoot = XposedHelpers.findFieldIfExists(split, "shadeRootView");
-        fQsFrame = XposedHelpers.findFieldIfExists(split, "qsFrame");
+        hookState(cl, split);
+        hookPanelOpen(split);
+        hookVisibility(split);
+        hookRotation(split);
+        hookPosition(cl);
+        hookPopOver(cl);
+        try {
+            hookContainer(cl);
+        } catch (Throwable t) {
+            Util.log("lock screen width hook failed: " + t);
+        }
+        Util.log("dual shade hooks installed");
+    }
+
+    // --- state: real SHADE, QS-side listeners see QS ----------------------------
+
+    /** The listener instance currently being replayed inside SecPanelSplitHelper.addListener(). */
+    private static final ThreadLocal<Object> REGISTERING = new ThreadLocal<>();
+    private static final Set<Class<?>> SCANNED_LISTENER_CLASSES = ConcurrentHashMap.newKeySet();
+    private static final Set<Method> HOOKED_LISTENER_METHODS = ConcurrentHashMap.newKeySet();
+    static final AtomicInteger listenerSpoofCount = new AtomicInteger();
+    private static Class<?> eventClass;
+    private static Constructor<?> eventCtor;
+    private static Field fEventEnabled, fEventFraction, fEventState;
+
+    private static final XC_MethodHook LISTENER_SPOOF = new XC_MethodHook() {
+        @Override
+        protected void beforeHookedMethod(MethodHookParam param) {
+            if (param.thisObject == REGISTERING.get() || param.args.length == 0 || param.args[0] == null) return;
+            if (!panelOpen() || !isDual()) return;
+            try {
+                Object ev = param.args[0];
+                if (fEventState == null || eventCtor == null || fEventState.getInt(ev) != STATE_SHADE) return;
+                param.args[0] = eventCtor.newInstance(fEventEnabled.getBoolean(ev), fEventFraction.getFloat(ev),
+                        STATE_QS);
+                listenerSpoofCount.incrementAndGet();
+            } catch (Throwable t) {
+                Util.log("listener spoof error: " + t);
+            }
+        }
+    };
+
+    private static void hookState(ClassLoader cl, Class<?> split) {
+        eventClass = XposedHelpers.findClass(EVENT, cl);
+        try {
+            eventCtor = eventClass.getDeclaredConstructor(boolean.class, float.class, int.class);
+            eventCtor.setAccessible(true);
+            fEventEnabled = XposedHelpers.findField(eventClass, "enabled");
+            fEventFraction = XposedHelpers.findField(eventClass, "fraction");
+            fEventState = XposedHelpers.findField(eventClass, "state");
+        } catch (Throwable t) {
+            Util.log("event reflection error: " + t);
+        }
 
         XposedBridge.hookAllConstructors(split, new XC_MethodHook() {
             @Override
             protected void afterHookedMethod(MethodHookParam param) {
-                splitRef = new WeakReference<>(param.thisObject);
+                remember(param.thisObject);
+                try {
+                    Object listeners = XposedHelpers.getObjectField(param.thisObject, "expansionListeners");
+                    if (listeners instanceof Iterable<?>) {
+                        for (Object l : (Iterable<?>) listeners) {
+                            if (l != null) hookTransitionListener(l.getClass());
+                        }
+                    }
+                } catch (Throwable ignored) {
+                }
             }
         });
-
-        // 1. Keep the real state at SHADE.
         XposedHelpers.findAndHookMethod(split, "updateState", int.class, new XC_MethodHook() {
             @Override
             protected void beforeHookedMethod(MethodHookParam param) {
-                splitRef = new WeakReference<>(param.thisObject);
+                remember(param.thisObject);
                 int s = (Integer) param.args[0];
-                if ((s == 0 || s == 2) && isDual()) param.args[0] = 1;
+                if ((s == STATE_QS || s == STATE_SLIDING) && isDual()) param.args[0] = STATE_SHADE;
             }
         });
 
-        // 2. QS-side listeners see QS state, but only while the panel is open. During
-        //    start-up addListener() replays the state to NotificationPanelViewController
-        //    while it is still being constructed; a QS state there makes it look itself up
-        //    again and SystemUI crashes. So never spoof during registration or while closed.
-        XposedHelpers.findAndHookConstructor(EVENT, cl, boolean.class, float.class, int.class,
-                new XC_MethodHook() {
-                    @Override
-                    protected void beforeHookedMethod(MethodHookParam param) {
-                        if ((Integer) param.args[2] != 1 || REGISTERING.get() != null) return;
-                        if (panelOpen() && isDual()) param.args[2] = 0;
-                    }
-                });
-        XposedHelpers.findAndHookMethod(split, "addListener",
-                XposedHelpers.findClass("com.android.systemui.shade.PanelTransitionStateListener", cl),
+        // QS-side listeners see QS state, but only while the panel is open. During start-up
+        // addListener() replays the state to NotificationPanelViewController while it is still
+        // being constructed; a QS state there makes it look itself up again and SystemUI
+        // crashes. So never spoof during registration or while closed.
+        // Both the event constructor AND every registered listener's onPanelTransitionStateChanged
+        // are hooked: interface dispatch cannot be inlined by ART speed AOT, unlike the 20B
+        // constructor, which is inlined into SecPanelSplitHelper on prebuilt-speed devices
+        // like Tab S10 FE.
+        XposedHelpers.findAndHookConstructor(eventClass, boolean.class, float.class, int.class, new XC_MethodHook() {
+            @Override
+            protected void beforeHookedMethod(MethodHookParam param) {
+                if ((Integer) param.args[2] != STATE_SHADE || REGISTERING.get() != null) return;
+                if (panelOpen() && isDual()) param.args[2] = STATE_QS;
+            }
+        });
+        Class<?> animator = XposedHelpers.findClassIfExists(ANIMATOR, cl);
+        hookTransitionListener(animator);
+        XposedHelpers.findAndHookMethod(split, "addListener", XposedHelpers.findClass(LISTENER, cl),
                 new XC_MethodHook() {
                     @Override
                     protected void beforeHookedMethod(MethodHookParam param) {
                         Object l = param.args[0];
-                        REGISTERING.set(l == null ? "" : l.getClass().getName());
+                        if (l != null) hookTransitionListener(l.getClass());
+                        REGISTERING.set(l);
                     }
 
                     @Override
@@ -116,80 +257,134 @@ final class DualShade {
                         REGISTERING.set(null);
                     }
                 });
-        // When the panel starts opening, synchronously reload live prefs before the first
-        // visible frame so instant toggles apply with zero lag or visual glitch.
+        // The QS animator starts each pull from the last state it was told. If that was an
+        // unspoofed SHADE (sent while the panel was closed), the pull animates QS away.
+        if (animator == null) return;
+        XposedBridge.hookAllMethods(animator, "slide", new XC_MethodHook() {
+            @Override
+            protected void beforeHookedMethod(MethodHookParam param) {
+                if (XposedHelpers.getIntField(param.thisObject, "panelTransitionState") == STATE_SHADE && isDual()) {
+                    XposedHelpers.setIntField(param.thisObject, "panelTransitionState", STATE_QS);
+                }
+            }
+        });
+    }
+
+    private static void hookTransitionListener(Class<?> cls) {
+        if (cls == null || eventClass == null || !SCANNED_LISTENER_CLASSES.add(cls)) return;
+        for (Class<?> c = cls; c != null && c != Object.class; c = c.getSuperclass()) {
+            try {
+                Method m = c.getDeclaredMethod("onPanelTransitionStateChanged", eventClass);
+                if (HOOKED_LISTENER_METHODS.add(m)) XposedBridge.hookMethod(m, LISTENER_SPOOF);
+                return;
+            } catch (NoSuchMethodException ignored) {
+            } catch (Throwable t) {
+                Util.log("hookTransitionListener error on " + c.getName() + ": " + t);
+                return;
+            }
+        }
+    }
+
+    /** Sends the current (unspoofed or spoofed, as isDual() says now) state to every listener. */
+    private static void redispatch(Object split) {
+        XposedHelpers.callMethod(split, "setDraggedFraction", XposedHelpers.getFloatField(split, "draggedFraction"));
+        XposedHelpers.callMethod(split, "updatePanelVisibility");
+    }
+
+    // --- panel open: live prefs, first frame ------------------------------------
+
+    private static void hookPanelOpen(Class<?> split) {
         XposedBridge.hookAllMethods(split, "onPanelExpansionChanged", new XC_MethodHook() {
             boolean wasOpen;
-            boolean lastDualPref = Prefs.DEF_DUAL_SHADE;
-            boolean lastTwoColPref = Prefs.DEF_TWO_COL_NOTI;
-            boolean lastHeadersPref = Prefs.DEF_TWO_COL_HEADERS;
+            boolean lastDual = Prefs.Key.DUAL_SHADE.def;
+            boolean lastTwoCol = Prefs.Key.TWO_COL_NOTI.def;
+            boolean lastHeaders = Prefs.Key.TWO_COL_HEADERS.def;
 
+            // When the panel starts opening, synchronously reload live prefs before the first
+            // visible frame so instant toggles apply with zero lag or visual glitch.
             @Override
             protected void beforeHookedMethod(MethodHookParam param) {
                 if (wasOpen) return;
                 Prefs.forceReload();
-                boolean curDual = Prefs.dualShade();
-                boolean curTwoCol = Prefs.twoColNoti();
-                boolean curHeaders = Prefs.twoColHeaders();
-                if (curDual != lastDualPref || curTwoCol != lastTwoColPref || curHeaders != lastHeadersPref) {
-                    boolean dualChanged = curDual != lastDualPref;
-                    lastDualPref = curDual;
-                    lastTwoColPref = curTwoCol;
-                    lastHeadersPref = curHeaders;
-                    applyLivePrefChange(dualChanged, curDual);
-                }
+                boolean dual = Prefs.dualShade(), twoCol = Prefs.twoColNoti(), headers = Prefs.twoColHeaders();
+                if (dual == lastDual && twoCol == lastTwoCol && headers == lastHeaders) return;
+                boolean dualSwitchedOff = lastDual && !dual;
+                lastDual = dual;
+                lastTwoCol = twoCol;
+                lastHeaders = headers;
+                applyLivePrefChange(dualSwitchedOff, dual);
             }
 
             @Override
             protected void afterHookedMethod(MethodHookParam param) {
                 Object self = param.thisObject;
-                splitRef = new WeakReference<>(self);
+                remember(self);
                 boolean open = panelOpen();
                 if (open && !wasOpen) {
-                    if (isDual()) {
-                        try {
-                            XposedHelpers.callMethod(self, "setDraggedFraction",
-                                    XposedHelpers.getFloatField(self, "draggedFraction"));
-                            XposedHelpers.callMethod(self, "updatePanelVisibility");
-                            Object helper = posHelperRef.get();
-                            if (helper != null) pin(helper);
-                        } catch (Throwable t) {
-                            MainHook.log("dual reopen error: " + t);
-                        }
-                    } else {
-                        // Lockscreen (SHADE_LOCKED) or Dual Shade OFF: ensure unspoofed state
-                        // is dispatched so Compose QS does not stay visible over notifications.
-                        try {
-                            XposedHelpers.callMethod(self, "setDraggedFraction",
-                                    XposedHelpers.getFloatField(self, "draggedFraction"));
-                            XposedHelpers.callMethod(self, "updatePanelVisibility");
-                        } catch (Throwable t) {
-                            MainHook.log("non-dual reopen error: " + t);
-                        }
+                    Diag.onPanelOpened(self);
+                    // Dual: start from the spoofed state and pinned positions. Lock screen or
+                    // dual shade off: dispatch the real state so the compose QS does not stay
+                    // visible over notifications.
+                    try {
+                        boolean dual = isDual();
+                        redispatch(self);
+                        if (dual) pin(positionRef.get());
+                    } catch (Throwable t) {
+                        Util.log("reopen error: " + t);
                     }
                 }
                 wasOpen = open;
             }
         });
+    }
 
-        // 3. Undo hiding.
+    /** Applies live preference transitions cleanly right before the shade opens. */
+    private static void applyLivePrefChange(boolean dualSwitchedOff, boolean dual) {
+        try {
+            if (dualSwitchedOff) resetForKeyguard();
+            applyConstraints();
+            View nssl = shadeRoot();
+            if (nssl instanceof ViewGroup) {
+                if (!Prefs.twoColNoti() || !dual) TwoColumn.resetForNonDual((ViewGroup) nssl);
+                else nssl.requestLayout();
+            }
+        } catch (Throwable t) {
+            Util.log("applyLivePrefChange error: " + t);
+        }
+    }
+
+    // --- visibility: both sides stay shown ---------------------------------------
+
+    private static void hookVisibility(Class<?> split) {
         XC_MethodHook bothVisible = new XC_MethodHook() {
             @Override
             protected void afterHookedMethod(MethodHookParam param) {
                 Object self = param.thisObject;
-                splitRef = new WeakReference<>(self);
+                remember(self);
                 if (!isDual()) return;
-                show(getObj(fComposeRoot, self, "composeRoot"));
-                show(getObj(fShadeRoot, self, "shadeRootView"));
-                show(getObj(fQsFrame, self, "qsFrame"));
+                show(COMPOSE_ROOT.get(self));
+                show(SHADE_ROOT.get(self));
+                show(QS_FRAME.get(self));
             }
         };
         XposedHelpers.findAndHookMethod(split, "updatePanelVisibility", bothVisible);
         XposedHelpers.findAndHookMethod(split, "updateTransitionVisibility", int.class, bothVisible);
         XposedHelpers.findAndHookMethod(split, "onStatePostChange", bothVisible);
+    }
 
-        // 7. Re-dispatch the state on rotation so non-dual modes do not keep the spoofed one,
-        //    and re-apply NSSL width constraints + pinning in dual mode (Portrait <-> Landscape).
+    private static void show(Object v) {
+        if (v instanceof View && ((View) v).getVisibility() != View.VISIBLE) {
+            ((View) v).setVisibility(View.VISIBLE);
+        }
+    }
+
+    // --- rotation ------------------------------------------------------------
+
+    /**
+     * Re-dispatches the state on rotation so non-dual modes do not keep the spoofed one, and
+     * re-applies NSSL width constraints + pinning in dual mode (portrait <-> landscape).
+     */
+    private static void hookRotation(Class<?> split) {
         XposedHelpers.findAndHookMethod(split, "onConfigChanged", Configuration.class, new XC_MethodHook() {
             int lastOrientation = -1;
 
@@ -198,59 +393,38 @@ final class DualShade {
                 int o = ((Configuration) param.args[0]).orientation;
                 if (o == lastOrientation) return;
                 lastOrientation = o;
-                if (isDual()) {
-                    Object c = containerRef.get();
-                    if (c != null) {
-                        try {
-                            View v = (View) XposedHelpers.getObjectField(c, "mView");
-                            if (v != null) v.post(() -> {
-                                try {
-                                    if (updateConstraintsMethod != null) updateConstraintsMethod.invoke(c);
-                                    Object helper = posHelperRef.get();
-                                    if (helper != null) pin(helper);
-                                } catch (Throwable t) {
-                                    MainHook.log("dual rotate repin error: " + t);
-                                }
-                            });
-                        } catch (Throwable ignored) {
-                        }
-                    }
-                    return;
-                }
-                Object self = param.thisObject;
                 try {
-                    XposedHelpers.callMethod(self, "setDraggedFraction",
-                            XposedHelpers.getFloatField(self, "draggedFraction"));
-                    XposedHelpers.callMethod(self, "updatePanelVisibility");
+                    if (isDual()) {
+                        postToContainer(() -> {
+                            try {
+                                applyConstraints();
+                                pin(positionRef.get());
+                            } catch (Throwable t) {
+                                Util.log("dual rotate repin error: " + t);
+                            }
+                        });
+                    } else {
+                        redispatch(param.thisObject);
+                    }
                 } catch (Throwable t) {
-                    MainHook.log("dual config error: " + t);
+                    Util.log("dual config error: " + t);
                 }
             }
         });
+    }
 
-        // 7b. The QS animator starts each pull from the last state it was told. If that was
-        //     an unspoofed SHADE (sent while the panel was closed), the pull animates QS away.
-        XposedBridge.hookAllMethods(XposedHelpers.findClass("com.android.systemui.qs.animator.PanelTransitionAnimator", cl),
-                "slide", new XC_MethodHook() {
-                    @Override
-                    protected void beforeHookedMethod(MethodHookParam param) {
-                        if (XposedHelpers.getIntField(param.thisObject, "panelTransitionState") == 1 && isDual()) {
-                            XposedHelpers.setIntField(param.thisObject, "panelTransitionState", 0);
-                        }
-                    }
-                });
+    // --- position: notifications left, QS right ---------------------------------
 
-        // 4. Pin positions (and prevent stale spoofed isQsSTATE=0 from shifting lockscreen right).
+    private static void hookPosition(ClassLoader cl) {
         Class<?> pos = XposedHelpers.findClass(POSITION, cl);
         XposedHelpers.findAndHookMethod(pos, "updateResources", new XC_MethodHook() {
             @Override
             protected void afterHookedMethod(MethodHookParam param) {
-                posHelperRef = new WeakReference<>(param.thisObject);
-                if (!isDual()) return;
+                positionRef = new WeakReference<>(param.thisObject);
                 try {
                     pin(param.thisObject);
                 } catch (Throwable t) {
-                    MainHook.log("updateResources pin error: " + t);
+                    Util.log("updateResources pin error: " + t);
                 }
             }
         });
@@ -258,12 +432,11 @@ final class DualShade {
                 new XC_MethodHook() {
                     @Override
                     protected void beforeHookedMethod(MethodHookParam param) {
-                        posHelperRef = new WeakReference<>(param.thisObject);
+                        positionRef = new WeakReference<>(param.thisObject);
+                        // A stale spoofed QS state would shift the lock screen to the right.
                         if (!isDual() && statusBarState() != 0) {
                             try {
-                                if (XposedHelpers.getIntField(param.thisObject, "isQsSTATE") == 0) {
-                                    XposedHelpers.setIntField(param.thisObject, "isQsSTATE", 1);
-                                }
+                                unspoofPosition(param.thisObject);
                             } catch (Throwable ignored) {
                             }
                         }
@@ -274,19 +447,96 @@ final class DualShade {
                         try {
                             pin(param.thisObject);
                         } catch (Throwable t) {
-                            MainHook.log("pin error: " + t);
+                            Util.log("pin error: " + t);
                         }
                     }
                 });
+    }
 
-        // 5. Blur card behind QS only.
-        Class<?> pop = XposedHelpers.findClass(POPOVER, cl);
+    private static void unspoofPosition(Object positionHelper) {
+        if (XposedHelpers.getIntField(positionHelper, "isQsSTATE") == STATE_QS) {
+            XposedHelpers.setIntField(positionHelper, "isQsSTATE", STATE_SHADE);
+        }
+    }
+
+    @SuppressWarnings("unchecked")
+    private static void pin(Object positionHelper) {
+        if (positionHelper == null || !isDual()) return;
+        Object nsslController = XposedHelpers.getObjectField(positionHelper, "notificationStackScrollLayoutController");
+        View nssl = (View) XposedHelpers.getObjectField(nsslController, "mView");
+        View qsFrame = ((Supplier<View>) XposedHelpers.getObjectField(positionHelper, "qsFrameLayoutSupplier")).get();
+        applyPinnedPositions(nssl, qsFrame, null);
+    }
+
+    /**
+     * Pins from live geometry on every frame (called by NotiCard's pre-draw sync), so portrait
+     * mode (where stock's displayCenter >= nsslCenter * 1.3 gate collapses rightMost to
+     * displayCenter) and post-rotation layout passes never drift or overlap.
+     */
+    static void ensurePinned(View nssl, Object popOver) {
+        if (nssl == null || !isDual()) return;
+        applyPinnedPositions(nssl, qsFrame(), popOver);
+    }
+
+    private static void applyPinnedPositions(View nssl, View qsFrame, Object popOver) {
+        if (nssl == null) return;
+        Context ctx = nssl.getContext();
+        Object picker = Picker.target();
+        int margin = Picker.call(picker, "getPopOverMargin", ctx);
+        int displayW = ctx.getResources().getDisplayMetrics().widthPixels;
+        if (nssl.getParent() instanceof View) {
+            int pw = ((View) nssl.getParent()).getWidth();
+            if (pw > 0) displayW = pw;
+        }
+        float qsX = (displayW - Picker.call(picker, "getPanelWidth", ctx)) / 2.0f - margin;
+        float nsslX = NotiCard.nsslTranslationX(nssl, margin);
+
+        if (differs(nssl.getTranslationX(), nsslX)) {
+            PREVIOUS_TRANSLATION_X.setFloat(nssl, nsslX);
+            nssl.setTranslationX(nsslX);
+        }
+        moveTo(qsFrame, qsX);
+        if (differs(QS_TRANSITION_X.getFloat(picker, qsX), qsX)) QS_TRANSITION_X.setFloat(picker, qsX);
+        if (popOver != null) {
+            for (String field : new String[]{"blurView", "largeShadowView", "smallShadowView"}) {
+                try {
+                    moveTo(XposedHelpers.getObjectField(popOver, field), qsX);
+                } catch (Throwable ignored) {
+                }
+            }
+        }
+    }
+
+    private static boolean differs(float a, float b) {
+        return Math.abs(a - b) > 0.5f;
+    }
+
+    private static void moveTo(Object view, float x) {
+        if (view instanceof View && differs(((View) view).getTranslationX(), x)) ((View) view).setTranslationX(x);
+    }
+
+    // --- pop-over: QS-only blur card, touchable notifications ---------------------
+
+    private static void hookPopOver(ClassLoader cl) {
+        Class<?> pop = XposedHelpers.findClass(Stock.POPOVER, cl);
         XposedHelpers.findAndHookMethod(pop, "getPopOverWidth", new XC_MethodHook() {
             @Override
             protected void beforeHookedMethod(MethodHookParam param) {
                 if (!isDual()) return;
-                Context ctx = (Context) XposedHelpers.getObjectField(param.thisObject, "context");
-                param.setResult(XposedHelpers.callMethod(targetPicker(), "getPopOverWidth", ctx, false));
+                param.setResult(Picker.panelWidth((Context) XposedHelpers.getObjectField(param.thisObject, "context")));
+            }
+        });
+        XposedHelpers.findAndHookMethod(pop, "setBlurArea", int.class, int.class, new XC_MethodHook() {
+            @Override
+            protected void beforeHookedMethod(MethodHookParam param) {
+                if (!isDual() || (Integer) param.args[0] <= 0) return;
+                try {
+                    Context ctx = (Context) XposedHelpers.getObjectField(param.thisObject, "context");
+                    if (ctx == null) return;
+                    int want = Picker.panelWidth(ctx);
+                    if (want > 0) param.args[0] = want;
+                } catch (Throwable ignored) {
+                }
             }
         });
         XposedHelpers.findAndHookMethod(pop, "getPopOverHeight", new XC_MethodHook() {
@@ -296,8 +546,6 @@ final class DualShade {
                 param.setResult(XposedHelpers.callMethod(param.thisObject, "getQSPopOverHeight"));
             }
         });
-
-        // 6. Make the notification list touchable.
         XposedHelpers.findAndHookMethod(pop, "setTouchableArea", "android.view.ViewTreeObserver$InternalInsetsInfo",
                 int.class, int.class, new XC_MethodHook() {
                     @Override
@@ -305,148 +553,88 @@ final class DualShade {
                         try {
                             if (!isDual()) return;
                             Region r = (Region) XposedHelpers.getObjectField(param.args[0], "touchableRegion");
-                            Object splitObj = splitRef.get();
-                            View nssl = splitObj == null ? null : (View) getObj(fShadeRoot, splitObj, "shadeRootView");
-                            View blur = (View) XposedHelpers.getObjectField(param.thisObject, "blurView");
-                            union(r, nssl);
-                            union(r, blur);
+                            union(r, shadeRoot());
+                            union(r, (View) XposedHelpers.getObjectField(param.thisObject, "blurView"));
                         } catch (Throwable t) {
-                            MainHook.log("touchable error: " + t);
+                            Util.log("touchable error: " + t);
                         }
                     }
                 });
+    }
 
-        // 9. Lock screen keeps the stock notification width: re-apply container constraints
-        //    (which read getNSSLWidth) whenever the status bar state changes.
-        try {
-            Class<?> containerCls = XposedHelpers.findClass(
-                    "com.android.systemui.shade.NotificationsQSContainerController", cl);
-            updateConstraintsMethod = resolveUpdateConstraints(containerCls);
-            if (updateConstraintsMethod != null) {
-                // Stock updateConstraints$1 sizes BOTH qs_frame and NSSL via getNSSLWidth().
-                // On lockscreen or with dual shade off, getNSSLWidth() stays stock narrow (~495dp),
-                // which would crush our 8-column landscape QS inside qs_frame. Keep qs_frame at
-                // getPanelWidth() in landscape whenever 8-col QS is active.
-                XposedBridge.hookMethod(updateConstraintsMethod, new XC_MethodHook() {
-                    private int idQsFrame;
+    private static void union(Region r, View v) {
+        if (v == null || v.getVisibility() != View.VISIBLE || v.getWidth() == 0) return;
+        int[] loc = new int[2];
+        v.getLocationOnScreen(loc);
+        r.union(new Rect(loc[0], loc[1], loc[0] + v.getWidth(), loc[1] + v.getHeight()));
+    }
 
-                    @Override
-                    protected void afterHookedMethod(MethodHookParam param) {
-                        try {
-                            View container = (View) XposedHelpers.getObjectField(param.thisObject, "mView");
-                            if (container == null) return;
-                            Context ctx = container.getContext();
-                            if (!MainHook.isLandscape(ctx)) return;
-                            if (!Prefs.dualShade() && !Prefs.landscape8Col()) return;
-                            if (idQsFrame == 0) {
-                                idQsFrame = ctx.getResources().getIdentifier("qs_frame", "id", ctx.getPackageName());
-                            }
-                            if (idQsFrame == 0) return;
-                            View qsFrame = container.findViewById(idQsFrame);
-                            if (qsFrame == null) return;
-                            int targetW = (Integer) XposedHelpers.callMethod(targetPicker(), "getPanelWidth", ctx);
-                            ViewGroup.LayoutParams lp = qsFrame.getLayoutParams();
-                            if (lp != null && lp.width != targetW) {
-                                lp.width = targetW;
-                                qsFrame.setLayoutParams(lp);
-                            }
-                        } catch (Throwable t) {
-                            MainHook.log("qs_frame width sync error: " + t);
-                        }
-                    }
-                });
-            }
-            XposedBridge.hookAllConstructors(containerCls, new XC_MethodHook() {
+    // --- container constraints and keyguard -------------------------------------
+
+    private static void hookContainer(ClassLoader cl) {
+        Class<?> container = XposedHelpers.findClass(CONTAINER, cl);
+        updateConstraints = resolveUpdateConstraints(container);
+        if (updateConstraints != null) {
+            // Stock updateConstraints$1 sizes BOTH qs_frame and NSSL via getNSSLWidth().
+            // In landscape with dual shade off/lockscreen, NSSL is narrow (~495dp), crushing
+            // 8-col QS; in portrait dual mode, NSSL is wider than the 380dp QS card, causing
+            // qs_frame children to overhang the QS card. Keep qs_frame at getPanelWidth().
+            XposedBridge.hookMethod(updateConstraints, new XC_MethodHook() {
                 @Override
                 protected void afterHookedMethod(MethodHookParam param) {
-                    containerRef = new WeakReference<>(param.thisObject);
-                }
-            });
-            XposedHelpers.findAndHookMethod("com.android.systemui.statusbar.StatusBarStateControllerImpl", cl,
-                    "setState", int.class, boolean.class, new XC_MethodHook() {
-                        @Override
-                        protected void afterHookedMethod(MethodHookParam param) {
-                            int s = (Integer) param.args[0];
-                            if (s == lastBarState) return;
-                            lastBarState = s;
-                            Object c = containerRef.get();
-                            if (c == null) return;
-                            try {
-                                View v = (View) XposedHelpers.getObjectField(c, "mView");
-                                if (v != null) v.post(() -> {
-                                    if (s == 1 || s == 2) {
-                                        resetForKeyguard();
-                                    }
-                                    if (updateConstraintsMethod != null) {
-                                        try {
-                                            updateConstraintsMethod.invoke(c);
-                                        } catch (Throwable t) {
-                                            MainHook.log("updateConstraints error: " + t);
-                                        }
-                                    }
-                                });
-                            } catch (Throwable t) {
-                                MainHook.log("state constraints error: " + t);
-                            }
-                        }
-                    });
-        } catch (Throwable t) {
-            MainHook.log("lock screen width hook failed: " + t);
-        }
-
-        // 8. Unified PanelPopOverManager.initView hook: guarantees deterministic Z-order
-        //    fullBlur (bottom) < notiCard (middle) < stockRoot (top) on every initView call.
-        XposedHelpers.findAndHookMethod(pop, "initView", new XC_MethodHook() {
-            @Override
-            protected void afterHookedMethod(MethodHookParam param) {
-                try {
-                    addFullBlur(param.thisObject);
-                } catch (Throwable t) {
-                    MainHook.log("full blur error: " + t);
-                }
-                try {
-                    NotiCard.attach(param.thisObject);
-                } catch (Throwable t) {
-                    MainHook.log("noti card error: " + t);
-                }
-            }
-        });
-        Class<?> blurCls = XposedHelpers.findClass("com.android.systemui.blur.SecQSNewBlurView", cl);
-        XposedHelpers.findAndHookMethod(blurCls, "getSemBlurInfoBuilder", new XC_MethodHook() {
-            @Override
-            protected void afterHookedMethod(MethodHookParam param) {
-                if (param.thisObject != fullBlurRef.get()) return;
-                Object builder = param.getResult();
-                if (builder != null) {
                     try {
-                        XposedHelpers.callMethod(builder, "setBackgroundCornerRadius", 0.0f);
-                    } catch (Throwable ignored) {
+                        View root = (View) XposedHelpers.getObjectField(param.thisObject, "mView");
+                        if (root == null) return;
+                        Context ctx = root.getContext();
+                        if (Util.isLandscape(ctx) ? !Picker.widensLandscape() : !isDual()) return;
+                        View qsFrame = QS_FRAME_ID.findIn(root);
+                        if (qsFrame == null) return;
+                        int width = Picker.panelWidth(ctx);
+                        ViewGroup.LayoutParams lp = qsFrame.getLayoutParams();
+                        if (lp != null && lp.width != width) {
+                            lp.width = width;
+                            qsFrame.setLayoutParams(lp);
+                        }
+                    } catch (Throwable t) {
+                        Util.log("qs_frame width sync error: " + t);
                     }
                 }
+            });
+        }
+        XposedBridge.hookAllConstructors(container, new XC_MethodHook() {
+            @Override
+            protected void afterHookedMethod(MethodHookParam param) {
+                containerRef = new WeakReference<>(param.thisObject);
             }
         });
-        XposedHelpers.findAndHookMethod(blurCls, "setAlpha", float.class,
+        // Lock screen keeps the stock notification width: re-apply container constraints
+        // (which read getNSSLWidth) whenever the status bar state changes.
+        XposedHelpers.findAndHookMethod(BAR_STATE_CONTROLLER, cl, "setState", int.class, boolean.class,
                 new XC_MethodHook() {
                     @Override
                     protected void afterHookedMethod(MethodHookParam param) {
-                        View full = fullBlurRef.get();
-                        if (param.thisObject == full || param.thisObject != stockBlurRef.get()) return;
-                        float a = ((View) param.thisObject).getAlpha();
-                        if (full != null) full.setAlpha(isDual() && Prefs.fullBlur() ? a : 0f);
-                        NotiCard.setAlpha(a);
+                        int s = (Integer) param.args[0];
+                        if (s == lastBarState) return;
+                        lastBarState = s;
+                        try {
+                            postToContainer(() -> {
+                                if (s == 1 || s == 2) resetForKeyguard();
+                                try {
+                                    applyConstraints();
+                                } catch (Throwable t) {
+                                    Util.log("updateConstraints error: " + t);
+                                }
+                            });
+                        } catch (Throwable t) {
+                            Util.log("state constraints error: " + t);
+                        }
                     }
                 });
-        try {
-            NotiCard.install(cl);
-        } catch (Throwable t) {
-            MainHook.log("NotiCard failed: " + t);
-        }
-        MainHook.log("dual shade hooks installed");
     }
 
-    private static Method resolveUpdateConstraints(Class<?> containerCls) {
+    private static Method resolveUpdateConstraints(Class<?> container) {
         Method fallback = null;
-        for (Method m : containerCls.getDeclaredMethods()) {
+        for (Method m : container.getDeclaredMethods()) {
             if (m.getParameterCount() != 0) continue;
             String n = m.getName();
             if (n.equals("updateConstraints") || n.startsWith("updateConstraints$")) {
@@ -461,295 +649,56 @@ final class DualShade {
         return fallback;
     }
 
-    static void addFullBlur(Object popOver) {
-        View panel = (View) XposedHelpers.getObjectField(popOver, "mView");
-        Object stockBlur = XposedHelpers.getObjectField(popOver, "blur");
-        if (panel == null || stockBlur == null) return;
-        stockBlurRef = new WeakReference<>(stockBlur);
-        Context ctx = panel.getContext();
-        android.content.res.Resources res = ctx.getResources();
-        String pkg = ctx.getPackageName();
-        View stockRoot = panel.findViewById(res.getIdentifier("sec_qs_new_blur_view", "id", pkg));
-        if (stockRoot == null || !(stockRoot.getParent() instanceof ViewGroup)) return;
-        ViewGroup parent = (ViewGroup) stockRoot.getParent();
-        View old = fullBlurRootRef.get();
-        if (old != null) {
-            if (old.getParent() == parent) return;
-            if (old.getParent() instanceof ViewGroup) ((ViewGroup) old.getParent()).removeView(old);
-        }
-        View root = LayoutInflater.from(ctx)
-                .inflate(res.getIdentifier("sec_qs_new_blur_view", "layout", pkg), parent, false);
-        View card = root.findViewById(res.getIdentifier("qs_new_blur_view", "id", pkg));
-        View blur = root.findViewById(res.getIdentifier("qs_new_blur", "id", pkg));
-        View grad = root.findViewById(res.getIdentifier("qs_blur_gradient", "id", pkg));
-        if (card == null || blur == null) return;
-        if (grad != null) {
-            grad.setVisibility(View.GONE);
-            try {
-                XposedHelpers.setObjectField(blur, "imageView", null);
-            } catch (Throwable ignored) {
-            }
-        }
-        ViewGroup.MarginLayoutParams lp = (ViewGroup.MarginLayoutParams) card.getLayoutParams();
-        lp.width = ViewGroup.LayoutParams.MATCH_PARENT;
-        lp.height = ViewGroup.LayoutParams.MATCH_PARENT;
-        lp.topMargin = 0;
-        card.setLayoutParams(lp);
-        blur.setVisibility(View.VISIBLE);
-        blur.setAlpha(0f);
-        // Stock code finds its views by id from the panel root; ours must never be found.
-        clearIds(root);
-        root.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
-        int at = parent.indexOfChild(stockRoot);
-        View notiCard = NotiCard.cardRoot();
-        if (notiCard != null && notiCard.getParent() == parent) at = Math.min(at, parent.indexOfChild(notiCard));
-        parent.addView(root, at);
-        fullBlurRootRef = new WeakReference<>(root);
-        fullBlurRef = new WeakReference<>(blur);
-        // Re-apply SemBlurInfo now that fullBlurRef is set so cornerRadius becomes 0 (edge-to-edge).
-        try {
-            Object builder = XposedHelpers.callMethod(blur, "getSemBlurInfoBuilder");
-            if (builder != null) {
-                XposedHelpers.callMethod(blur, "semSetBlurInfo", XposedHelpers.callMethod(builder, "build"));
-            }
-        } catch (Throwable ignored) {
-        }
-        MainHook.log("full blur added");
+    private static void applyConstraints() throws ReflectiveOperationException {
+        Object container = containerRef.get();
+        if (container != null && updateConstraints != null) updateConstraints.invoke(container);
     }
 
-    static void clearIds(View v) {
-        v.setId(View.NO_ID);
-        if (v instanceof ViewGroup) {
-            ViewGroup g = (ViewGroup) v;
-            for (int i = 0; i < g.getChildCount(); i++) clearIds(g.getChildAt(i));
-        }
-    }
-
-    // --- helpers -------------------------------------------------------------
-
-    static boolean panelOpen() {
-        Object split = splitRef.get();
-        if (split == null) return false;
-        try {
-            return fPanelExpanded != null ? fPanelExpanded.getBoolean(split)
-                    : XposedHelpers.getBooleanField(split, "panelExpanded");
-        } catch (Throwable t) {
-            return false;
-        }
-    }
-
-    static boolean isDual() {
-        try {
-            if (!Prefs.dualShade()) return false;
-            if (splitClass == null) splitClass = XposedHelpers.findClass(SPLIT, loader);
-            boolean enabled = fSplitEnabled != null ? fSplitEnabled.getBoolean(null)
-                    : XposedHelpers.getStaticBooleanField(splitClass, "isEnabled");
-            if (!enabled) return false;
-            Object split = splitRef.get();
-            if (split == null) return false;
-            // Never instantiate anything from here (this runs during SystemUI start-up):
-            // use the split helper's own lazy only once it has been initialized.
-            Object lazy = getObj(fSbscDelegate, split, "statusBarStateController$delegate");
-            if (lazy == null || !(Boolean) XposedHelpers.callMethod(lazy, "isInitialized")) return false;
-            Object sbsc = XposedHelpers.callMethod(lazy, "getValue");
-            return sbsc != null && (Integer) XposedHelpers.callMethod(sbsc, "getState") == 0;
-        } catch (Throwable t) {
-            return false;
-        }
-    }
-
-    /** StatusBarState (0 shade, 1 keyguard, 2 shade locked), or -1 if not known yet. */
-    static int statusBarState() {
-        try {
-            Object split = splitRef.get();
-            if (split == null) return -1;
-            Object lazy = getObj(fSbscDelegate, split, "statusBarStateController$delegate");
-            if (lazy == null || !(Boolean) XposedHelpers.callMethod(lazy, "isInitialized")) return -1;
-            Object sbsc = XposedHelpers.callMethod(lazy, "getValue");
-            return sbsc == null ? -1 : (Integer) XposedHelpers.callMethod(sbsc, "getState");
-        } catch (Throwable t) {
-            return -1;
-        }
-    }
-
-    static Object dependency(String className) {
-        Object dep = XposedHelpers.getStaticObjectField(XposedHelpers.findClass(DEPENDENCY, loader), "sDependency");
-        return XposedHelpers.callMethod(dep, "getDependencyInner", XposedHelpers.findClass(className, loader));
-    }
-
-    static Object targetPicker() {
-        Object picker = dependency(PICKER);
-        return XposedHelpers.callMethod(XposedHelpers.getObjectField(picker, "resourcePickHelper"), "getTargetPicker");
-    }
-
-    /** Applies live preference transitions cleanly right before the shade opens. */
-    private static void applyLivePrefChange(boolean dualChanged, boolean curDual) {
-        try {
-            if (dualChanged && !curDual) {
-                resetForKeyguard();
-                View full = fullBlurRef.get();
-                if (full != null) full.setAlpha(0f);
-                NotiCard.setAlpha(0f);
-            }
-            Object c = containerRef.get();
-            if (c != null && updateConstraintsMethod != null) {
-                updateConstraintsMethod.invoke(c);
-            }
-            Object split = splitRef.get();
-            if (split != null) {
-                Object shade = getObj(fShadeRoot, split, "shadeRootView");
-                if (shade instanceof ViewGroup) {
-                    ViewGroup nssl = (ViewGroup) shade;
-                    if (!Prefs.twoColNoti() || !curDual) {
-                        TwoColumn.resetForNonDual(nssl);
-                    } else {
-                        nssl.requestLayout();
-                    }
-                }
-            }
-        } catch (Throwable t) {
-            MainHook.log("applyLivePrefChange error: " + t);
-        }
+    private static void postToContainer(Runnable r) {
+        Object container = containerRef.get();
+        if (container == null) return;
+        View v = (View) XposedHelpers.getObjectField(container, "mView");
+        if (v != null) v.post(r);
     }
 
     /**
      * Resets dual-shade horizontal offsets and re-dispatches the real unspoofed split state
-     * when entering Keyguard or disabling dual shade, so lockscreen notifications stay centered
-     * and Compose QS is hidden instead of overlapping the notification popover.
+     * when entering keyguard or disabling dual shade, so lockscreen notifications stay centered
+     * and the compose QS is hidden instead of overlapping the notification popover.
      */
     private static void resetForKeyguard() {
         try {
-            View full = fullBlurRef.get();
-            if (full != null) full.setAlpha(0f);
-            NotiCard.setAlpha(0f);
-
-            Object pos = posHelperRef.get();
+            PanelBlur.hide();
+            Object pos = positionRef.get();
             if (pos != null) {
-                if (XposedHelpers.getIntField(pos, "isQsSTATE") == 0) {
-                    XposedHelpers.setIntField(pos, "isQsSTATE", 1);
-                }
+                unspoofPosition(pos);
                 XposedHelpers.callMethod(pos, "resetHorizontalPanelPosition", true);
             }
             Object split = splitRef.get();
-            if (split != null) {
-                Object shade = getObj(fShadeRoot, split, "shadeRootView");
-                if (shade instanceof ViewGroup) {
-                    ViewGroup nssl = (ViewGroup) shade;
-                    if (nssl.getTranslationX() != 0f) {
-                        XposedHelpers.setFloatField(nssl, "mPreviousTranslationX", 0f);
-                        nssl.setTranslationX(0f);
-                    }
-                    TwoColumn.resetForNonDual(nssl);
+            if (split == null) return;
+            View nssl = shadeRoot();
+            if (nssl instanceof ViewGroup) {
+                if (nssl.getTranslationX() != 0f) {
+                    XposedHelpers.setFloatField(nssl, "mPreviousTranslationX", 0f);
+                    nssl.setTranslationX(0f);
                 }
-                Object qf = getObj(fQsFrame, split, "qsFrame");
-                if (qf instanceof View && ((View) qf).getTranslationX() != 0f) {
-                    ((View) qf).setTranslationX(0f);
-                }
-                try {
-                    XposedHelpers.setFloatField(targetPicker(), "qsTransitionX", 0f);
-                } catch (Throwable ignored) {
-                }
-                // Re-dispatch unspoofed SHADE/QS state to all listeners (Compose QS, animator,
-                // NPVC) and apply stock panel visibility so composeRoot hides in SHADE state.
-                XposedHelpers.callMethod(split, "setDraggedFraction",
-                        XposedHelpers.getFloatField(split, "draggedFraction"));
-                XposedHelpers.callMethod(split, "updatePanelVisibility");
-                int curState = XposedHelpers.getIntField(split, "currentState");
-                if (curState == 0 || curState == 1) {
-                    XposedHelpers.callMethod(split, "updateTransitionVisibility", curState);
-                }
+                TwoColumn.resetForNonDual((ViewGroup) nssl);
+            }
+            View qsFrame = qsFrame();
+            if (qsFrame != null && qsFrame.getTranslationX() != 0f) qsFrame.setTranslationX(0f);
+            try {
+                QS_TRANSITION_X.setFloat(Picker.target(), 0f);
+            } catch (Throwable ignored) {
+            }
+            // Re-dispatch unspoofed SHADE/QS state to all listeners (compose QS, animator,
+            // NPVC) and apply stock panel visibility so composeRoot hides in SHADE state.
+            redispatch(split);
+            int state = XposedHelpers.getIntField(split, "currentState");
+            if (state == STATE_QS || state == STATE_SHADE) {
+                XposedHelpers.callMethod(split, "updateTransitionVisibility", state);
             }
         } catch (Throwable t) {
-            MainHook.log("keyguard reset error: " + t);
-        }
-    }
-
-    @SuppressWarnings("unchecked")
-    static void pin(Object helper) {
-        if (!isDual() || helper == null) return;
-        Object nsslController = XposedHelpers.getObjectField(helper, "notificationStackScrollLayoutController");
-        View nssl = (View) XposedHelpers.getObjectField(nsslController, "mView");
-        View qsFrame = ((Supplier<View>) XposedHelpers.getObjectField(helper, "qsFrameLayoutSupplier")).get();
-        applyPinnedPositions(nssl, qsFrame, null);
-    }
-
-    /**
-     * Computes exact left/right dual-shade coordinates directly from live screen/parent width
-     * so Portrait mode (where stock's displayCenter >= nsslCenter * 1.3 gate collapses rightMost
-     * to displayCenter) and post-rotation layout passes never drift or overlap.
-     */
-    static void ensurePinned(View nssl, Object popOver) {
-        if (!isDual() || nssl == null) return;
-        View qsFrame = null;
-        Object split = splitRef.get();
-        if (split != null) {
-            Object qf = getObj(fQsFrame, split, "qsFrame");
-            if (qf instanceof View) qsFrame = (View) qf;
-        }
-        applyPinnedPositions(nssl, qsFrame, popOver);
-    }
-
-    private static void applyPinnedPositions(View nssl, View qsFrame, Object popOver) {
-        if (nssl == null) return;
-        Context ctx = nssl.getContext();
-        Object picker = targetPicker();
-        int margin = (Integer) XposedHelpers.callMethod(picker, "getPopOverMargin", ctx);
-        int displayW = ctx.getResources().getDisplayMetrics().widthPixels;
-        if (nssl.getParent() instanceof View) {
-            int pw = ((View) nssl.getParent()).getWidth();
-            if (pw > 0) displayW = pw;
-        }
-        int qsCardW = (Integer) XposedHelpers.callMethod(picker, "getPopOverWidth", ctx, false);
-        float qsX = (displayW - qsCardW) / 2.0f - margin;
-        float nsslX = NotiCard.nsslTranslationX(nssl, margin);
-
-        if (Math.abs(nssl.getTranslationX() - nsslX) > 0.5f) {
-            XposedHelpers.setFloatField(nssl, "mPreviousTranslationX", nsslX);
-            nssl.setTranslationX(nsslX);
-        }
-        if (qsFrame != null && Math.abs(qsFrame.getTranslationX() - qsX) > 0.5f) {
-            qsFrame.setTranslationX(qsX);
-        }
-        float curPickerX = XposedHelpers.getFloatField(picker, "qsTransitionX");
-        if (Math.abs(curPickerX - qsX) > 0.5f) {
-            XposedHelpers.setFloatField(picker, "qsTransitionX", qsX);
-        }
-        if (popOver != null) {
-            syncPopOverX(popOver, "blurView", qsX);
-            syncPopOverX(popOver, "largeShadowView", qsX);
-            syncPopOverX(popOver, "smallShadowView", qsX);
-        }
-    }
-
-    private static void syncPopOverX(Object popOver, String field, float targetX) {
-        try {
-            Object v = XposedHelpers.getObjectField(popOver, field);
-            if (v instanceof View && Math.abs(((View) v).getTranslationX() - targetX) > 0.5f) {
-                ((View) v).setTranslationX(targetX);
-            }
-        } catch (Throwable ignored) {
-        }
-    }
-
-    static void union(Region r, View v) {
-        if (v == null || v.getVisibility() != View.VISIBLE || v.getWidth() == 0) return;
-        int[] loc = new int[2];
-        v.getLocationOnScreen(loc);
-        r.union(new Rect(loc[0], loc[1], loc[0] + v.getWidth(), loc[1] + v.getHeight()));
-    }
-
-    static void show(Object v) {
-        if (v instanceof View && ((View) v).getVisibility() != View.VISIBLE) {
-            ((View) v).setVisibility(View.VISIBLE);
-        }
-    }
-
-    private static Object getObj(Field f, Object obj, String fallback) {
-        if (obj == null) return null;
-        try {
-            return f != null ? f.get(obj) : XposedHelpers.getObjectField(obj, fallback);
-        } catch (Throwable t) {
-            return null;
+            Util.log("keyguard reset error: " + t);
         }
     }
 

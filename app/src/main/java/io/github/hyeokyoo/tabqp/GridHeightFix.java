@@ -70,17 +70,17 @@ final class GridHeightFix {
                             param.args[2] = needed;
                             if (!logged) {
                                 logged = true;
-                                MainHook.log("grid height fix active: " + origH + " -> " + needed);
+                                Util.log("grid height fix active: " + origH + " -> " + needed);
                             }
                         }
                     } catch (Throwable t) {
-                        MainHook.log("grid height fix error: " + t);
+                        Util.log("grid height fix error: " + t);
                     }
                 }
             });
             hooked++;
         }
-        MainHook.log("grid height fix installed on " + hooked + " MeasureScope.layout$default methods");
+        Util.log("grid height fix installed on " + hooked + " MeasureScope.layout$default methods");
     }
 
     private static int computeMaxBottom(Object block, int currentH) throws IllegalAccessException {

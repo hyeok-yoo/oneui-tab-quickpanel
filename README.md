@@ -11,7 +11,7 @@
 <p>
   <a href="https://github.com/hyeok-yoo/oneui-tab-quickpanel"><img src="https://img.shields.io/badge/One%20UI-9.0%2B%20(Android%2017)-1428A0?style=for-the-badge&logo=samsung&logoColor=white" alt="One UI 9.0+" /></a>
   <a href="https://github.com/hyeok-yoo/oneui-tab-quickpanel"><img src="https://img.shields.io/badge/Xposed-LSPosed%20%2F%20Vector-387AFF?style=for-the-badge&logo=android&logoColor=white" alt="LSPosed / Vector" /></a>
-  <a href="https://github.com/hyeok-yoo/oneui-tab-quickpanel/releases"><img src="https://img.shields.io/badge/Release-v0.1.0-0EA5E9?style=for-the-badge" alt="Release v0.1.0" /></a>
+  <a href="https://github.com/hyeok-yoo/oneui-tab-quickpanel/releases"><img src="https://img.shields.io/badge/Release-v0.2.0-0EA5E9?style=for-the-badge" alt="Release v0.2.0" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-GPL--3.0-22C55E?style=for-the-badge" alt="License GPL-3.0" /></a>
 </p>
 
@@ -52,7 +52,7 @@ Even on Samsung's flagship Galaxy Tab Ultra display, stock One UI 9.0 forces a c
 - **No separate landscape layout** — Landscape mode is forced to reuse the narrow 4-column portrait layout.
 - **Distracting unblurred background** — Only the tiny popover card is blurred while cluttered home widgets remain exposed behind it.
 
-![Stock One UI 9.0 Before](docs/images/before-stock.png)
+![Stock One UI 9.0 Before](docs/images/en/before-stock.png)
 
 ---
 
@@ -201,15 +201,21 @@ Or pass environment variables: `TABQP_KEYSTORE_PATH`, `TABQP_KEYSTORE_PASSWORD`,
 
 | Class | Responsibility |
 | :--- | :--- |
-| `MainHook` | Entry point, crash-loop safe mode guard, panel/NSSL width hooks, landscape edit unlock |
-| `DualShade` | Simultaneous left/right shade coordination, full-screen blur, lockscreen & portrait/rotation pinning |
+| `MainHook` | Entry point: decides which features to install; each one fails on its own |
+| `SafeMode` | Crash-loop guard that skips all hooks after repeated SystemUI restarts |
+| `Picker` | Card widths: the single source for QS panel / notification list width hooks |
+| `DualShade` | Simultaneous left/right shade: state spoofing, visibility, pinning, lockscreen & rotation |
+| `PanelBlur` | Backdrop layers: full-screen blur and alpha tracking of the stock QS card (blur / no-blur tiers) |
 | `NotiCard` | Native-matched notification card (blur, dual-layer shadows, mirrored header, action pills) |
 | `TwoColumn` | Native-classified two-column notification layout with independent scrolling & auto fallback |
-| `LandscapeArranger` | 8-column landscape grid layout rules and 8-column tile box sizing |
-| `DefaultLandscape` | Seeds initial landscape grid from the user's portrait DataStore protobuf layout |
-| `OrientationScope` | Stack-scoped portrait/landscape override preserving the native Quick Panel header |
+| `LandscapeGrid` | Stack-scoped portrait/landscape answers: 8-column grid with the native header, landscape edit unlock |
+| `LandscapeLayout` | The 4-column portrait to 8-column landscape layout rule (model-neutral) |
+| `LandscapeArranger` | Applies the layout rule to the live panel and sizes the tile box to 8 columns |
+| `DefaultLandscape` / `GridStore` | Seeds the initial landscape grid from the user's portrait layout; DataStore protobuf reader |
 | `GridHeightFix` | Fixes Compose `SpannableGrid` negative-delta bottom clipping for vertical sliders |
-| `HeaderButtons` | Scales header action buttons (`1.3x`) and landscape round tiles (`1.2x`) |
+| `UiScale` | Scales header action buttons (`1.3x`) and landscape round tiles (`1.2x`) |
+| `Deopt` / `Diag` | ART deoptimization for speed-compiled firmware; one-line diagnostics in the Xposed log |
+| `FieldRef` / `ResRef` / `Stock` / `Util` | Cached reflection and resource handles, shared stock class names, small helpers |
 | `Prefs` / `SettingsActivity` / `DualShadePreviewView` | `xposedsharedprefs` bridge and native One UI tablet settings UI with live preview |
 
 ---

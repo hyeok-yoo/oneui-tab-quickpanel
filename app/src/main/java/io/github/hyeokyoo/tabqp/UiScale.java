@@ -11,7 +11,7 @@ import de.robv.android.xposed.XposedHelpers;
  *  - header buttons (edit, power, settings) and the account picture: 1.3x, always;
  *  - round tiles: 1.2x in landscape, so 8 tiles fill a tile box row.
  */
-final class HeaderButtons {
+final class UiScale {
     static final String[] NAMES = {
             "sec_qs_button_width", "sec_qs_button_height", "sec_qs_mum_user_avatar_diameter",
             "sec_qs_buttons_container_height", "qs_panel_header_content_height",
@@ -33,16 +33,27 @@ final class HeaderButtons {
                     if (LANDSCAPE_ONLY[i] && res.getConfiguration().orientation != Configuration.ORIENTATION_LANDSCAPE) {
                         return;
                     }
+                    float factor = SCALE[i];
+                    if (LANDSCAPE_ONLY[i]) {
+                        // On smaller or high-DPI tablets (e.g. 10.9" S10 FE at 280dpi, ~1316dp wide),
+                        // 1.2x tile icons clip into wide-pill labels. Taper smoothly down to 1.0x.
+                        int swDp = res.getConfiguration().screenWidthDp;
+                        if (swDp > 0 && swDp < 1500) {
+                            float t = Math.max(0f, (swDp - 1340f) / (1500f - 1340f));
+                            factor = 1.0f + (factor - 1.0f) * t;
+                            if (factor <= 1.005f) return;
+                        }
+                    }
                     Object r = param.getResult();
-                    if (r instanceof Float) param.setResult((Float) r * SCALE[i]);
-                    else if (r instanceof Integer) param.setResult(Math.round((Integer) r * SCALE[i]));
+                    if (r instanceof Float) param.setResult((Float) r * factor);
+                    else if (r instanceof Integer) param.setResult(Math.round((Integer) r * factor));
                 } catch (Throwable ignored) {
                 }
             }
         };
         XposedHelpers.findAndHookMethod(Resources.class, "getDimension", int.class, scale);
         XposedHelpers.findAndHookMethod(Resources.class, "getDimensionPixelSize", int.class, scale);
-        MainHook.log("size hooks installed");
+        Util.log("size hooks installed");
     }
 
     private static int index(Resources res, int id) {
@@ -50,7 +61,7 @@ final class HeaderButtons {
         if (a == null) {
             int[] r = new int[NAMES.length];
             for (int i = 0; i < NAMES.length; i++) {
-                r[i] = res.getIdentifier(NAMES[i], "dimen", MainHook.SYSTEMUI);
+                r[i] = res.getIdentifier(NAMES[i], "dimen", Stock.SYSTEMUI);
                 if (r[i] == 0) return -1; // not SystemUI's resources (yet): try again later
             }
             ids = a = r;
@@ -59,5 +70,5 @@ final class HeaderButtons {
         return -1;
     }
 
-    private HeaderButtons() {}
+    private UiScale() {}
 }

@@ -16,13 +16,13 @@ import android.view.View;
  * 8-column landscape quick panel, 8-column tile box, and enlarged header/tile sizes.
  */
 final class DualShadePreviewView extends View {
-    private boolean dualShade = Prefs.DEF_DUAL_SHADE;
-    private boolean fullBlur = Prefs.DEF_FULL_BLUR;
-    private boolean twoColNoti = Prefs.DEF_TWO_COL_NOTI;
-    private boolean twoColHeaders = Prefs.DEF_TWO_COL_HEADERS;
-    private boolean landscape8Col = Prefs.DEF_LANDSCAPE_8COL;
-    private boolean tileBox8Col = Prefs.DEF_TILE_BOX_8COL;
-    private boolean enlargeUi = Prefs.DEF_ENLARGE_UI;
+    private boolean dualShade = Prefs.Key.DUAL_SHADE.def;
+    private boolean fullBlur = Prefs.Key.FULL_BLUR.def;
+    private boolean twoColNoti = Prefs.Key.TWO_COL_NOTI.def;
+    private boolean twoColHeaders = Prefs.Key.TWO_COL_HEADERS.def;
+    private boolean landscape8Col = Prefs.Key.LANDSCAPE_8COL.def;
+    private boolean tileBox8Col = Prefs.Key.TILE_BOX_8COL.def;
+    private boolean enlargeUi = Prefs.Key.ENLARGE_UI.def;
 
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint strokePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
