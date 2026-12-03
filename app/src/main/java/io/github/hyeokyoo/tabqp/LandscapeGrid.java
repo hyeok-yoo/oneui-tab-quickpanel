@@ -22,9 +22,11 @@ final class LandscapeGrid {
     private static final String PANEL = Stock.QS + "ui.panel.";
     private static final String SCENE_VM = PANEL + "QuickSettingSceneViewModel";
     private static final String TILE_PANEL_KT = PANEL + "QuickSettingTilePanelKt";
-    /** Callers that keep the portrait (tablet) frame and header in landscape. */
+    private static final String TILE_BOX = Stock.QS + "ui.tilebox.";
+    /** Callers that keep the portrait (tablet) frame, header and tile-box editor in landscape. */
     private static final String[] PORTRAIT_CALLERS = {
-            "SecQuickPanelSceneKt", "SecQuickSettingHeaderKt", "TooltipPositionProvider"};
+            "SecQuickPanelSceneKt", "SecQuickSettingHeaderKt", "TooltipPositionProvider",
+            "QuickTileBoxSceneMainKt", "QuickTileBoxItemKt"};
 
     // --- isPortraitPanel: landscape grid, portrait frame ------------------------
 
@@ -52,6 +54,11 @@ final class LandscapeGrid {
                 "invokeSuspend", vm);
         d += Deopt.matchingInnerClasses(cl, Stock.QS + "ui.banner.TopBannerKt$$ExternalSyntheticLambda", "", 8,
                 "invoke", null);
+        // Tile-box editor: QuickTileBoxSceneMainKt$$ExternalSyntheticLambda6 (FE numbering)
+        // picks the tablet popover Column vs. phone-landscape Row from isPortraitPanel().
+        d += Deopt.matchingInnerClasses(cl, TILE_BOX + "QuickTileBoxSceneMainKt$$ExternalSyntheticLambda", "", 60,
+                "invoke", vm);
+        d += Deopt.byName(cl, TILE_BOX + "QuickTileBoxItemKt", "QuickTileBoxItem");
         Util.log("landscape layout hook installed (deopt=" + d + ")");
     }
 
