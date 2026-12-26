@@ -11,7 +11,7 @@
 <p>
   <a href="https://github.com/hyeok-yoo/oneui-tab-quickpanel"><img src="https://img.shields.io/badge/One%20UI-9.0%2B%20(Android%2017)-1428A0?style=for-the-badge&logo=samsung&logoColor=white" alt="One UI 9.0+" /></a>
   <a href="https://github.com/hyeok-yoo/oneui-tab-quickpanel"><img src="https://img.shields.io/badge/Xposed-LSPosed%20%2F%20Vector-387AFF?style=for-the-badge&logo=android&logoColor=white" alt="LSPosed / Vector" /></a>
-  <a href="https://github.com/hyeok-yoo/oneui-tab-quickpanel/releases"><img src="https://img.shields.io/badge/Release-v0.2.0-0EA5E9?style=for-the-badge" alt="Release v0.2.0" /></a>
+  <a href="https://github.com/hyeok-yoo/oneui-tab-quickpanel/releases"><img src="https://img.shields.io/badge/Release-v0.2.2-0EA5E9?style=for-the-badge" alt="Release v0.2.2" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-GPL--3.0-22C55E?style=for-the-badge" alt="License GPL-3.0" /></a>
 </p>
 
@@ -124,7 +124,7 @@
   - 화면 왼쪽·오른쪽 어디서 내려도 알림창(좌)과 퀵패널(우)이 함께 열립니다.
   - 순정 카드와 동일한 블러·이중 그림자·라이트/다크 모드·테마파크·투명도 줄이기 설정을 그대로 따릅니다.
   - 퀵패널 상단의 시계·날짜와 알림 설정·지우기 버튼을 알림 카드 헤더로 깔끔하게 옮깁니다.
-  - 잠금화면 알림은 순정 폭과 중앙 정렬을 그대로 유지합니다.
+  - 잠금화면에서는 순정처럼 알림과 퀵패널이 한쪽씩 열리고(가운데 정렬, 순정 알림 폭), 뒤쪽 전체 화면 블러만 함께 적용됩니다.
 - **전체 화면 배경 블러**
   - 양쪽 카드 뒤 화면 전체를 모서리 잘림 없이 블러 처리하며, 설정에서 카드 전용 블러로 즉시 전환할 수 있습니다.
 - **가로 2열 알림**

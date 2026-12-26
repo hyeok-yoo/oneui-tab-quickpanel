@@ -9,6 +9,7 @@ final class Stock {
     static final String PICKER_LARGE = SYSTEMUI + ".qs.panelresource.SecQSPanelResourceLargePicker";
     static final String POPOVER = SYSTEMUI + ".shade.PanelPopOverManager";
     static final String NSSL = SYSTEMUI + ".statusbar.notification.stack.NotificationStackScrollLayout";
+    static final String ROW = SYSTEMUI + ".statusbar.notification.row.ExpandableNotificationRow";
     static final String STORE = QS + "ui.panel.PanelItemStoreImpl";
     static final String SCREEN_TYPE = QS + "ui.panel.ScreenType";
 

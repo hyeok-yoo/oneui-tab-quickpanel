@@ -18,16 +18,24 @@ import de.robv.android.xposed.XposedHelpers;
  */
 final class Diag {
     private static final int PER_ORIENTATION = 2;
-    private static final int[] dumped = new int[3];
+    private static final int[] dumped = new int[6]; // by orientation; +3 = over the lock screen
 
     static void onPanelOpened(Object split) {
+        if (DualShade.statusBarState() == 0) schedule(split, 0); // else see onLockScreenPanel
+    }
+
+    /** The panel was pulled open over the lock screen (the keyguard itself counts as "open"). */
+    static void onLockScreenPanel(Object split) {
+        schedule(split, 3);
+    }
+
+    private static void schedule(Object split, int base) {
         try {
             View root = (View) getField(split, "shadeRootView");
             if (root == null) return;
             int o = root.getResources().getConfiguration().orientation;
-            if (o < 0 || o > 2 || dumped[o] >= PER_ORIENTATION) return;
-            if (DualShade.statusBarState() != 0) return; // lock screen: nothing of ours to check
-            dumped[o]++;
+            if (o < 0 || o > 2 || dumped[base + o] >= PER_ORIENTATION) return;
+            dumped[base + o]++;
             final WeakReference<Object> ref = new WeakReference<>(split);
             root.postDelayed(() -> dump(ref.get()), 600);
         } catch (Throwable ignored) {
@@ -62,6 +70,8 @@ final class Diag {
                         .append(" margin=").append(safe(() -> Picker.call(picker, "getPopOverMargin", ctx)));
             }
             sb.append(" | nssl=").append(geom(nssl)).append(" qsFrame=").append(geom(qsFrame));
+            View header = DualShade.NOTI_HEADER_ID.findIn(nssl == null ? null : nssl.getRootView());
+            sb.append(" headerPad=").append(header == null ? "null" : String.valueOf(header.getPaddingStart()));
             Object pop = PanelBlur.popOver();
             if (pop != null) {
                 sb.append(" blur=").append(geom((View) safe(() -> XposedHelpers.getObjectField(pop, "blurView"))))

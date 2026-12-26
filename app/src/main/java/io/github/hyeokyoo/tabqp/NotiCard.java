@@ -91,6 +91,8 @@ final class NotiCard {
     private static final ResRef SHELF_TEXT_AREA = new ResRef("notification_shelf_text_area", "id");
     private static final ResRef NOTI_SETTING = new ResRef("noti_setting", "id");
     private static final ResRef CLEAR_ALL = new ResRef("clear_all", "id");
+    private static final ResRef STACK_GUIDELINE = new ResRef("qs_edge_guideline", "id");
+    private static final ResRef QS_FRAME = new ResRef("qs_frame", "id");
 
     /** The views of one attached card; replaced as a whole when the shade is re-inflated. */
     private static final class Card {
@@ -114,7 +116,6 @@ final class NotiCard {
 
     private static float headerAlpha;
     private static boolean footerHidden;
-    private static boolean hierarchyMismatchLogged;
     private static long lastSyncErrLogAt;
 
     static View cardRoot() {
@@ -263,26 +264,24 @@ final class NotiCard {
     /**
      * Attaches the notification card directly below the stock QS blur card (and above the
      * full-screen blur). Called from PanelBlur's PanelPopOverManager.initView hook.
+     *
+     * The keyguard moves the notification stack out of this container shortly after SystemUI
+     * starts, and the first initView can come before or after that. So the container is taken
+     * from the stock card, never from the stack: otherwise a late first initView would leave
+     * the panel without a notification card until SystemUI restarts.
      */
     static void attach(Object popOver) {
         View panel = (View) XposedHelpers.getObjectField(popOver, "mView");
         Object nsslController = XposedHelpers.getObjectField(popOver, "notificationStackScrollLayoutController");
         if (panel == null || nsslController == null) return;
         ViewGroup nssl = (ViewGroup) XposedHelpers.getObjectField(nsslController, "mView");
-        if (nssl == null || !(nssl.getParent() instanceof ViewGroup)) return;
+        if (nssl == null) return;
         popOverRef = new WeakReference<>(popOver);
-        ViewGroup parent = (ViewGroup) nssl.getParent();
         Context ctx = panel.getContext();
         View stockRoot = panel.findViewById(Util.resId(ctx, "sec_qs_new_blur_view", "id"));
-        if (stockRoot == null) return; // transient before blur view is attached
-        if (stockRoot.getParent() != parent) {
-            if (!hierarchyMismatchLogged) {
-                hierarchyMismatchLogged = true;
-                Util.log("noti card: unexpected hierarchy stockParent=" + stockRoot.getParent()
-                        + " nsslParent=" + parent);
-            }
-            return;
-        }
+        // Transient before the blur view is attached.
+        if (stockRoot == null || !(stockRoot.getParent() instanceof ViewGroup)) return;
+        ViewGroup parent = (ViewGroup) stockRoot.getParent();
         Card old = card;
         if (old != null) {
             if (old.root.getParent() == parent && old.nssl == nssl) return;
@@ -312,9 +311,9 @@ final class NotiCard {
         PanelBlur.hideFromStock(c.root);
         parent.addView(c.root, parent.indexOfChild(stockRoot));
 
-        // Header: above the notification list so its buttons get touches first.
+        // Header: right above the slot of the notification stack in the stock layout.
         buildHeader(ctx, c);
-        parent.addView(c.header, parent.indexOfChild(nssl) + 1,
+        parent.addView(c.header, stackSlot(parent, nssl) + 1,
                 new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         c.header.setVisibility(View.GONE);
 
@@ -322,7 +321,15 @@ final class NotiCard {
         ViewTreeObserver observer = nssl.getViewTreeObserver();
         observer.removeOnPreDrawListener(PRE_DRAW);
         observer.addOnPreDrawListener(PRE_DRAW);
-        Util.log("noti card added");
+        Util.log("noti card added" + (nssl.getParent() == parent ? "" : " (stack already moved)"));
+    }
+
+    /** Index of the notification stack in the stock layout, or of the view just below it once it moved. */
+    private static int stackSlot(ViewGroup parent, View nssl) {
+        int at = parent.indexOfChild(nssl);
+        if (at < 0) at = parent.indexOfChild(STACK_GUIDELINE.findIn(parent));
+        if (at < 0) at = parent.indexOfChild(QS_FRAME.findIn(parent));
+        return at < 0 ? parent.getChildCount() - 1 : at;
     }
 
     /**

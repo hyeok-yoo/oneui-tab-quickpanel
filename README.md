@@ -11,7 +11,7 @@
 <p>
   <a href="https://github.com/hyeok-yoo/oneui-tab-quickpanel"><img src="https://img.shields.io/badge/One%20UI-9.0%2B%20(Android%2017)-1428A0?style=for-the-badge&logo=samsung&logoColor=white" alt="One UI 9.0+" /></a>
   <a href="https://github.com/hyeok-yoo/oneui-tab-quickpanel"><img src="https://img.shields.io/badge/Xposed-LSPosed%20%2F%20Vector-387AFF?style=for-the-badge&logo=android&logoColor=white" alt="LSPosed / Vector" /></a>
-  <a href="https://github.com/hyeok-yoo/oneui-tab-quickpanel/releases"><img src="https://img.shields.io/badge/Release-v0.2.0-0EA5E9?style=for-the-badge" alt="Release v0.2.0" /></a>
+  <a href="https://github.com/hyeok-yoo/oneui-tab-quickpanel/releases"><img src="https://img.shields.io/badge/Release-v0.2.2-0EA5E9?style=for-the-badge" alt="Release v0.2.2" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-GPL--3.0-22C55E?style=for-the-badge" alt="License GPL-3.0" /></a>
 </p>
 
@@ -124,7 +124,7 @@ Two-pane tablet interface with a real-time interactive preview canvas, **Master 
   - Pull down from either side to open Notifications (left) and Quick Settings (right) together.
   - Mirrors Samsung's native frosted card blur, dual-layer drop shadows, Light/Dark mode, Theme Park, and Reduce Transparency settings.
   - Moves the mirrored clock, date, **Notification settings**, and **Clear** pills cleanly into the notification card header.
-  - Keeps lock screen notifications centered with stock width and behavior.
+  - Over the lock screen, notifications and Quick Settings still open one side at a time as in stock (centered, stock notification width), with the full-screen blur behind them.
 - **Full-Screen Background Blur**
   - Blurs the full display edge-to-edge behind both cards (with zero corner clipping) or toggles back to card-only blur instantly.
 - **Two-Column Notifications**
@@ -208,6 +208,7 @@ Or pass environment variables: `TABQP_KEYSTORE_PATH`, `TABQP_KEYSTORE_PASSWORD`,
 | `PanelBlur` | Backdrop layers: full-screen blur and alpha tracking of the stock QS card (blur / no-blur tiers) |
 | `NotiCard` | Native-matched notification card (blur, dual-layer shadows, mirrored header, action pills) |
 | `TwoColumn` | Native-classified two-column notification layout with independent scrolling & auto fallback |
+| `RowBackgroundFix` | Restores the missing background of a former group summary row (stock bug) |
 | `LandscapeGrid` | Stack-scoped portrait/landscape answers: 8-column grid with the native header, landscape edit unlock |
 | `LandscapeLayout` | The 4-column portrait to 8-column landscape layout rule (model-neutral) |
 | `LandscapeArranger` | Applies the layout rule to the live panel and sizes the tile box to 8 columns |

@@ -17,7 +17,8 @@ final class Picker {
     private static final String RESOURCE_PICKER = Stock.SYSTEMUI + ".qs.SecQSPanelResourcePicker";
     private static final String DEPENDENCY = Stock.SYSTEMUI + ".Dependency";
 
-    private static final ThreadLocal<Boolean> IN_NOTI_SIDE_PAD = new ThreadLocal<>();
+    /** Set while getPanelWidth() must answer with the stock width on this thread. */
+    private static final ThreadLocal<Boolean> STOCK_PANEL_WIDTH = new ThreadLocal<>();
     private static final ResRef CLOCK_PAD_RATIO = new ResRef("qs_clock_side_padding_portrait_ratio", "dimen");
     private static ClassLoader loader;
     private static volatile Object resourcePicker;
@@ -53,6 +54,22 @@ final class Picker {
         return Prefs.dualShade() || Prefs.landscape8Col();
     }
 
+    /** True while the notification list keeps its stock width: dual shade off, or lock screen. */
+    private static boolean keepsStockNotiWidth() {
+        if (!Prefs.dualShade()) return true;
+        int state = DualShade.statusBarState();
+        return state == 1 || state == 2;
+    }
+
+    private static int stockPanelWidth(Object picker, Context ctx) {
+        STOCK_PANEL_WIDTH.set(Boolean.TRUE);
+        try {
+            return call(picker, "getPanelWidth", ctx);
+        } finally {
+            STOCK_PANEL_WIDTH.remove();
+        }
+    }
+
     /** Landscape card width: (display - 3 margins) / 2. */
     private static int cardWidth(Object picker, Context ctx) {
         int display = ctx.getResources().getDisplayMetrics().widthPixels;
@@ -71,19 +88,19 @@ final class Picker {
         XposedHelpers.findAndHookMethod(large, "getNotificationSidePadding", Context.class, new XC_MethodHook() {
             @Override
             protected void beforeHookedMethod(MethodHookParam param) {
-                if (!DualShade.isDual()) IN_NOTI_SIDE_PAD.set(Boolean.TRUE);
+                if (!DualShade.isDual()) STOCK_PANEL_WIDTH.set(Boolean.TRUE);
             }
 
             @Override
             protected void afterHookedMethod(MethodHookParam param) {
-                IN_NOTI_SIDE_PAD.remove();
+                STOCK_PANEL_WIDTH.remove();
             }
         });
         XposedHelpers.findAndHookMethod(large, "getPanelWidth", Context.class, new XC_MethodHook() {
             @Override
             protected void afterHookedMethod(MethodHookParam param) {
                 try {
-                    if (Boolean.TRUE.equals(IN_NOTI_SIDE_PAD.get())) return;
+                    if (Boolean.TRUE.equals(STOCK_PANEL_WIDTH.get())) return;
                     Context ctx = (Context) param.args[0];
                     if (!Util.isLandscape(ctx) || !widensLandscape()) return;
                     param.setResult(cardWidth(param.thisObject, ctx));
@@ -96,9 +113,7 @@ final class Picker {
             @Override
             protected void afterHookedMethod(MethodHookParam param) {
                 try {
-                    if (!Prefs.dualShade()) return;
-                    int state = DualShade.statusBarState();
-                    if (state == 1 || state == 2) return; // lock screen keeps the stock width
+                    if (keepsStockNotiWidth()) return;
                     Context ctx = (Context) param.args[0];
                     Object self = param.thisObject;
                     // The notification card is the NSSL rows plus NotiCard padding.
@@ -160,8 +175,18 @@ final class Picker {
                                 if (!Util.isLandscape(ctx) || !widensLandscape()) return;
                                 int ratio = CLOCK_PAD_RATIO.id(ctx);
                                 if (ratio == 0) return;
-                                float panelW = call(param.thisObject, "getPanelWidth", ctx);
-                                param.setResult((int) (ctx.getResources().getFloat(ratio) * panelW));
+                                Object self = param.thisObject;
+                                int panelW = call(self, "getPanelWidth", ctx);
+                                float pad = ctx.getResources().getFloat(ratio);
+                                // true = the clock above the notification list, false = the QS header.
+                                // The former sits in qs_frame, which we keep at the QS width; when the
+                                // notification card is narrower than that, inset it to the card (#4).
+                                if ((Boolean) param.args[1] && keepsStockNotiWidth()) {
+                                    int inset = (panelW - call(self, "getNSSLWidth", ctx)) / 2;
+                                    param.setResult(Math.max(0, inset + (int) (pad * stockPanelWidth(self, ctx))));
+                                    return;
+                                }
+                                param.setResult((int) (pad * panelW));
                             } catch (Throwable t) {
                                 Util.log("getQSClockSidePadding hook error: " + t);
                             }

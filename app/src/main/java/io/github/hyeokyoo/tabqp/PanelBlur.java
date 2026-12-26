@@ -17,6 +17,9 @@ import de.robv.android.xposed.XposedHelpers;
  * The stock QS card's alpha tracks the panel expansion, either through its live blur view
  * (SecQSNewBlurView) or, on devices without live blur / with Reduce Transparency, through the
  * fallback SecPanelBackground. Both are followed here and mirrored to our two layers.
+ *
+ * On the lock screen the panel is stock (one side at a time), so only the full-screen blur is
+ * shown there. Stock keeps the card's alpha at 0 until the panel is pulled over the keyguard.
  */
 final class PanelBlur {
     private static final String BLUR_VIEW = Stock.SYSTEMUI + ".blur.SecQSNewBlurView";
@@ -113,9 +116,14 @@ final class PanelBlur {
         float blurA = stockBlur != null ? stockBlur.getAlpha() : 0f;
         if (blurChanged) {
             View full = fullBlurRef.get();
-            if (full != null) full.setAlpha(DualShade.isDual() && Prefs.fullBlur() ? blurA : 0f);
+            if (full != null) full.setAlpha(Prefs.fullBlur() && DualShade.isDualAllowed() ? blurA : 0f);
         }
         NotiCard.setAlpha(blurA, Math.max(blurA, backgroundFraction(stockBgRef.get())));
+    }
+
+    /** Re-reads the stock card's current alpha (status bar state changed with the panel open). */
+    static void refresh() {
+        followStockAlpha(true);
     }
 
     /** Hides our layers at once (keyguard, dual shade switched off). */

@@ -43,6 +43,7 @@ public class MainHook implements IXposedHookLoadPackage {
         install("NotiCard", () -> NotiCard.install(cl));
         if (Prefs.enlargeUi()) install("UiScale", () -> UiScale.install(cl));
         install("TwoColumn", () -> TwoColumn.install(cl));
+        install("RowBackgroundFix", () -> RowBackgroundFix.install(cl));
         if (land8) {
             if (lpparam.appInfo != null) {
                 DefaultLandscape.repairStockLandscape(lpparam.appInfo.sourceDir,

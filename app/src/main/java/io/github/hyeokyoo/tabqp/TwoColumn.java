@@ -31,7 +31,6 @@ import de.robv.android.xposed.XposedHelpers;
  */
 final class TwoColumn {
     private static final String NOTIFICATION = Stock.SYSTEMUI + ".statusbar.notification.";
-    private static final String ROW = NOTIFICATION + "row.ExpandableNotificationRow";
     private static final String DECOR = NOTIFICATION + "row.StackScrollerDecorView";
     private static final String VIEW_STATE = NOTIFICATION + "stack.ViewState";
     private static final String SIZE_CALCULATOR = NOTIFICATION + "stack.NotificationStackSizeCalculator";
@@ -91,7 +90,7 @@ final class TwoColumn {
     private static int tagAnimTransX;
 
     static void install(ClassLoader cl) {
-        rowClass = XposedHelpers.findClass(ROW, cl);
+        rowClass = XposedHelpers.findClass(Stock.ROW, cl);
         decorClass = XposedHelpers.findClass(DECOR, cl);
         viewStateClass = XposedHelpers.findClass(VIEW_STATE, cl);
         try {

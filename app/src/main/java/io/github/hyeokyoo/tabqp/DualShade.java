@@ -35,7 +35,8 @@ import de.robv.android.xposed.XposedHelpers;
  *    customizer, which follow qsTransitionX) to the right edge.
  *  - Pop-over: the blur card is sized for QS only (notifications sit on NotiCard's copy) and
  *    the window touchable region includes the notification list.
- *  - Keyguard: lock screen and non-dual modes get the real state and stock widths back.
+ *  - Keyguard: lock screen and non-dual modes get the real state and stock widths back; the
+ *    full-screen blur stays (see PanelBlur).
  *
  * Dual mode = split enabled, status bar state SHADE (not lock screen), both orientations.
  * In portrait QS keeps its stock width and the notification list takes the rest.
@@ -65,6 +66,8 @@ final class DualShade {
     private static final FieldRef PREVIOUS_TRANSLATION_X = new FieldRef("mPreviousTranslationX");
     private static final FieldRef QS_TRANSITION_X = new FieldRef("qsTransitionX");
     private static final ResRef QS_FRAME_ID = new ResRef("qs_frame", "id");
+    /** Clock + date row of the stock header above the notification list. */
+    static final ResRef NOTI_HEADER_ID = new ResRef("quick_qs_date_buttons", "id");
 
     private static Field fSplitEnabled;
     private static volatile WeakReference<Object> splitRef = new WeakReference<>(null);
@@ -77,11 +80,16 @@ final class DualShade {
     // --- state queries -------------------------------------------------------
 
     static boolean isDual() {
+        return statusBarState() == 0 && isDualAllowed();
+    }
+
+    /** Dual shade is on and fits this screen, whatever the status bar state (lock screen included). */
+    static boolean isDualAllowed() {
         try {
             if (!Prefs.dualShade()) return false;
             if (fSplitEnabled == null || !fSplitEnabled.getBoolean(null)) return false;
             Object split = splitRef.get();
-            if (split == null || barState(split) != 0) return false;
+            if (split == null) return false;
             Object shade = SHADE_ROOT.get(split);
             if (shade instanceof View) {
                 Configuration cfg = ((View) shade).getResources().getConfiguration();
@@ -585,6 +593,7 @@ final class DualShade {
                     try {
                         View root = (View) XposedHelpers.getObjectField(param.thisObject, "mView");
                         if (root == null) return;
+                        syncNotiHeader(root);
                         Context ctx = root.getContext();
                         if (Util.isLandscape(ctx) ? !Picker.widensLandscape() : !isDual()) return;
                         View qsFrame = QS_FRAME_ID.findIn(root);
@@ -624,12 +633,30 @@ final class DualShade {
                                 } catch (Throwable t) {
                                     Util.log("updateConstraints error: " + t);
                                 }
+                                if (s == 2) Diag.onLockScreenPanel(splitRef.get());
                             });
                         } catch (Throwable t) {
                             Util.log("state constraints error: " + t);
                         }
                     }
                 });
+    }
+
+    /**
+     * Stock sets this padding only on inflation, configuration and inset changes, but ours also
+     * depends on the status bar state and live prefs (Picker's getQSClockSidePadding hook).
+     */
+    private static void syncNotiHeader(View root) {
+        try {
+            View header = NOTI_HEADER_ID.findIn(root);
+            if (header == null) return;
+            int pad = (Integer) XposedHelpers.callMethod(Picker.target(), "getQSClockSidePadding",
+                    header.getContext(), true);
+            if (header.getPaddingStart() == pad && header.getPaddingEnd() == pad) return;
+            header.setPaddingRelative(pad, header.getPaddingTop(), pad, header.getPaddingBottom());
+        } catch (Throwable t) {
+            Util.log("noti header padding error: " + t);
+        }
     }
 
     private static Method resolveUpdateConstraints(Class<?> container) {
@@ -668,7 +695,10 @@ final class DualShade {
      */
     private static void resetForKeyguard() {
         try {
-            PanelBlur.hide();
+            // Shade locked: the panel is open, so keep the full blur in step with the stock card
+            // (stock may already have sent its last alpha). Otherwise nothing of ours may show.
+            if (statusBarState() == 2) PanelBlur.refresh();
+            else PanelBlur.hide();
             Object pos = positionRef.get();
             if (pos != null) {
                 unspoofPosition(pos);
