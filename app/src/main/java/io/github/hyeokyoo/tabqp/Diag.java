@@ -85,6 +85,7 @@ final class Diag {
                     .append(" qsEvt=").append(DualShade.listenerSpoofCount.get())
                     .append(" deopt=").append(Deopt.count())
                     .append(" topPad=").append(NotiCard.ambientTopPadding(nssl))
+                    .append(" rowFix=").append(RowBackgroundFix.count())
                     .append(" | ").append(PanelBlur.layersDiag());
         } catch (Throwable t) {
             sb.append(" error=").append(t);

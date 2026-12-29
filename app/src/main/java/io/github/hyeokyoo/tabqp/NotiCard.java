@@ -536,6 +536,7 @@ final class NotiCard {
         View shelf = shelf(c);
         mirrorButton(c.settings, NOTI_SETTING.findIn(shelf));
         mirrorButton(c.clear, CLEAR_ALL.findIn(shelf));
+        RowBackgroundFix.check(nssl);
     }
 
     private static TextView stockHeaderText(boolean clock) {

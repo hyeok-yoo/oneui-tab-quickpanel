@@ -22,6 +22,11 @@ final class Util {
         return ctx.getResources().getConfiguration().orientation == Configuration.ORIENTATION_LANDSCAPE;
     }
 
+    static boolean isNight(Context ctx) {
+        return (ctx.getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK)
+                == Configuration.UI_MODE_NIGHT_YES;
+    }
+
     /** Resource id in the context's own package, or 0. */
     static int resId(Context ctx, String name, String type) {
         return ctx.getResources().getIdentifier(name, type, ctx.getPackageName());

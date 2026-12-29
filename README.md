@@ -11,7 +11,7 @@
 <p>
   <a href="https://github.com/hyeok-yoo/oneui-tab-quickpanel"><img src="https://img.shields.io/badge/One%20UI-9.0%2B%20(Android%2017)-1428A0?style=for-the-badge&logo=samsung&logoColor=white" alt="One UI 9.0+" /></a>
   <a href="https://github.com/hyeok-yoo/oneui-tab-quickpanel"><img src="https://img.shields.io/badge/Xposed-LSPosed%20%2F%20Vector-387AFF?style=for-the-badge&logo=android&logoColor=white" alt="LSPosed / Vector" /></a>
-  <a href="https://github.com/hyeok-yoo/oneui-tab-quickpanel/releases"><img src="https://img.shields.io/badge/Release-v0.2.2-0EA5E9?style=for-the-badge" alt="Release v0.2.2" /></a>
+  <a href="https://github.com/hyeok-yoo/oneui-tab-quickpanel/releases"><img src="https://img.shields.io/badge/Release-v0.2.3-0EA5E9?style=for-the-badge" alt="Release v0.2.3" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-GPL--3.0-22C55E?style=for-the-badge" alt="License GPL-3.0" /></a>
 </p>
 
@@ -208,7 +208,7 @@ Or pass environment variables: `TABQP_KEYSTORE_PATH`, `TABQP_KEYSTORE_PASSWORD`,
 | `PanelBlur` | Backdrop layers: full-screen blur and alpha tracking of the stock QS card (blur / no-blur tiers) |
 | `NotiCard` | Native-matched notification card (blur, dual-layer shadows, mirrored header, action pills) |
 | `TwoColumn` | Native-classified two-column notification layout with independent scrolling & auto fallback |
-| `RowBackgroundFix` | Restores the missing background of a former group summary row (stock bug) |
+| `RowBackgroundFix` | Makes sure every notification shown in the panel paints a background, whatever left it transparent |
 | `LandscapeGrid` | Stack-scoped portrait/landscape answers: 8-column grid with the native header, landscape edit unlock |
 | `LandscapeLayout` | The 4-column portrait to 8-column landscape layout rule (model-neutral) |
 | `LandscapeArranger` | Applies the layout rule to the live panel and sizes the tile box to 8 columns |
