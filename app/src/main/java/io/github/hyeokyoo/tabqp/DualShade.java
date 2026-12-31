@@ -59,10 +59,12 @@ final class DualShade {
     private static final int MIN_PORTRAIT_WIDTH_DP = 640;
 
     private static final FieldRef PANEL_EXPANDED = new FieldRef("panelExpanded");
+    private static final FieldRef LEAVE_OPEN = new FieldRef("mLeaveOpenOnKeyguardHide");
     private static final FieldRef BAR_STATE_LAZY = new FieldRef("statusBarStateController$delegate");
     private static final FieldRef COMPOSE_ROOT = new FieldRef("composeRoot");
     private static final FieldRef SHADE_ROOT = new FieldRef("shadeRootView");
     private static final FieldRef QS_FRAME = new FieldRef("qsFrame");
+    private static final FieldRef QS_ANIMATORS = new FieldRef("qsAnimatorManager");
     private static final FieldRef PREVIOUS_TRANSLATION_X = new FieldRef("mPreviousTranslationX");
     private static final FieldRef QS_TRANSITION_X = new FieldRef("qsTransitionX");
     private static final ResRef QS_FRAME_ID = new ResRef("qs_frame", "id");
@@ -299,6 +301,15 @@ final class DualShade {
         XposedHelpers.callMethod(split, "updatePanelVisibility");
     }
 
+    /**
+     * The lock screen slides the compose QS out, and stock slides it back only on touch down. A
+     * panel opened without a finger (launcher gesture, keyboard, shell) would stay empty.
+     */
+    private static void slideQsIn(Object split) {
+        Object animators = QS_ANIMATORS.get(split);
+        if (animators != null) XposedHelpers.callMethod(animators, "slide", 1f, 0f, null, STATE_QS);
+    }
+
     // --- panel open: live prefs, first frame ------------------------------------
 
     private static void hookPanelOpen(Class<?> split) {
@@ -335,6 +346,7 @@ final class DualShade {
                     // visible over notifications.
                     try {
                         boolean dual = isDual();
+                        if (dual) slideQsIn(self);
                         redispatch(self);
                         if (dual) pin(positionRef.get());
                     } catch (Throwable t) {
@@ -624,12 +636,21 @@ final class DualShade {
                     protected void afterHookedMethod(MethodHookParam param) {
                         int s = (Integer) param.args[0];
                         if (s == lastBarState) return;
+                        boolean staysOpen = s == 0 && LEAVE_OPEN.getBool(param.thisObject, false);
                         lastBarState = s;
                         try {
                             postToContainer(() -> {
                                 if (s == 1 || s == 2) resetForKeyguard();
                                 try {
                                     applyConstraints();
+                                    // Unlocked from a notification, so stock keeps the panel open: there
+                                    // is no pull that would bring the quick settings back from the lock
+                                    // screen's single panel.
+                                    if (staysOpen && isDual()) {
+                                        slideQsIn(splitRef.get());
+                                        redispatch(splitRef.get());
+                                        pin(positionRef.get());
+                                    }
                                 } catch (Throwable t) {
                                     Util.log("updateConstraints error: " + t);
                                 }

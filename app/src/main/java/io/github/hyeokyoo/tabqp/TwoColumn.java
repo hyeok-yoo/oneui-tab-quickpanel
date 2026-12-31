@@ -78,8 +78,10 @@ final class TwoColumn {
     private static final FieldRef STATE_CLIP_TOP = new FieldRef("clipTopAmount");
     private static final FieldRef STATE_CLIP_BOTTOM = new FieldRef("clipBottomAmount");
 
-    private static final ThreadLocal<int[]> MEASURING = new ThreadLocal<>(); // {size, called, realPad}
+    private static final ThreadLocal<int[]> MEASURING = new ThreadLocal<>(); // {size, called (-1: too narrow), realPad}
     private static volatile boolean tripped, measuredTwoCol, xDirty, relayoutPosted;
+    /** The last measure found no room for two columns, so asking for another one is pointless. */
+    private static volatile boolean tooNarrow;
     /** True while rows are placed in two columns; then colW / gap / maxBottom are valid. */
     static volatile boolean placed;
     static volatile int colW, gap;
@@ -121,8 +123,9 @@ final class TwoColumn {
                 relayoutPosted = false;
                 try {
                     ViewGroup v = (ViewGroup) param.thisObject;
-                    if (m == null) {
+                    if (m == null || m[1] < 0) {
                         if (SUPPRESS_MEASURE.getBool(v, false)) return;
+                        tooNarrow = m != null;
                         if (measuredTwoCol) xDirty = true;
                         measuredTwoCol = false;
                         return;
@@ -130,6 +133,7 @@ final class TwoColumn {
                     if (m[1] == 0) return; // early return in stock onMeasure: keep previous state
                     SIDE_PAD.setInt(v, m[2]);
                     measuredTwoCol = true;
+                    tooNarrow = false;
                     Object shelf = SHELF.get(v);
                     if (shelf != null) {
                         int w = View.MeasureSpec.makeMeasureSpec(m[0] - 2 * m[2], View.MeasureSpec.EXACTLY);
@@ -152,7 +156,10 @@ final class TwoColumn {
                         if (m == null) return;
                         int pad = (Integer) param.getResult();
                         int column = (m[0] - 3 * pad) / 2; // the gap between columns equals the side padding
-                        if (column < Util.dp((Context) param.args[0], MIN_COL_WIDTH_DP)) return;
+                        if (column < Util.dp((Context) param.args[0], MIN_COL_WIDTH_DP)) {
+                            m[1] = -1;
+                            return;
+                        }
                         m[1] = 1;
                         m[2] = pad;
                         gap = pad;
@@ -307,7 +314,7 @@ final class TwoColumn {
     private static void place(View shelf, Object algoState) {
         if (!(shelf.getParent() instanceof ViewGroup)) return;
         ViewGroup nssl = (ViewGroup) shelf.getParent();
-        if (want(nssl) != measuredTwoCol && !relayoutPosted) {
+        if (!relayoutPosted && (want(nssl) && !tooNarrow) != measuredTwoCol) {
             relayoutPosted = true;
             nssl.post(nssl::requestLayout);
         }

@@ -1,10 +1,12 @@
 package io.github.hyeokyoo.tabqp;
 
 import android.content.Context;
+import android.content.res.Configuration;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
+import android.os.LocaleList;
 import android.os.SystemClock;
 import android.util.TypedValue;
 import android.view.Gravity;
@@ -102,6 +104,9 @@ final class NotiCard {
         LinearLayout titleRow, colHeader;
         TextView clock, date, settings, clear, leftLabel, rightLabel;
         int clockColor, dateColor; // last applied, 0 = none yet
+        Drawable stockBackground; // the one ours was copied from
+        int densityDpi; // of the header, as is its language
+        LocaleList locales;
     }
 
     private static volatile Card card;
@@ -348,7 +353,23 @@ final class NotiCard {
         return v;
     }
 
+    /** Sizes and column labels are fixed when the header is built: follow display size and language. */
+    private static void rebuildHeader(Card c) {
+        View old = c.header;
+        ViewGroup parent = (ViewGroup) old.getParent();
+        int at = parent.indexOfChild(old);
+        parent.removeViewAt(at);
+        c.clockColor = c.dateColor = 0;
+        buildHeader(c.nssl.getContext(), c);
+        c.header.setAlpha(old.getAlpha());
+        c.header.setVisibility(old.getVisibility());
+        parent.addView(c.header, at, old.getLayoutParams());
+    }
+
     private static void buildHeader(Context ctx, Card c) {
+        Configuration cfg = ctx.getResources().getConfiguration();
+        c.densityDpi = cfg.densityDpi;
+        c.locales = cfg.getLocales();
         c.header = new FrameLayout(ctx);
         c.header.setClipChildren(false);
 
@@ -379,7 +400,7 @@ final class NotiCard {
         c.titleRow.addView(c.clear, new LinearLayout.LayoutParams(pillLp));
         c.header.addView(c.titleRow, new FrameLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        boolean ko = "ko".equals(ctx.getResources().getConfiguration().getLocales().get(0).getLanguage());
+        boolean ko = "ko".equals(c.locales.get(0).getLanguage());
         c.leftLabel = colLabel(ctx, ko ? "주요 · 일반" : "Priority & alerts");
         c.rightLabel = colLabel(ctx, ko ? "진행 중 · 기타" : "Ongoing & silent");
         c.colHeader = new LinearLayout(ctx);
@@ -479,6 +500,8 @@ final class NotiCard {
         if (stockDate != null && stockDate.getAlpha() != stockAlpha) stockDate.setAlpha(stockAlpha);
         Object pop = popOverRef.get();
         if (c == null) return;
+        Configuration cfg = c.nssl.getResources().getConfiguration();
+        if (cfg.densityDpi != c.densityDpi || !cfg.getLocales().equals(c.locales)) rebuildHeader(c);
         mirrorText(c.clock, stockClock);
         mirrorText(c.date, stockDate);
         if (pop == null) return;
@@ -520,7 +543,7 @@ final class NotiCard {
         // Blur block flags, reduce-transparency fallback background and drop shadows follow
         // the stock card; the large shadow gets a mirrored horizontal offset for the left side.
         mirrorBlurState(c.blur, POP_BLUR.get(pop));
-        mirrorBackground(c.background, POP_BACKGROUND.get(pop));
+        mirrorBackground(c, POP_BACKGROUND.get(pop));
         int span = parent.getWidth() - width;
         float largeDx = span == 0 ? 0f : (tx * -4.0f) / span;
         mirrorShadow(c.largeShadow, POP_LARGE_SHADOW.get(pop), POP_LARGE_DIST.getInt(pop, 0),
@@ -648,7 +671,8 @@ final class NotiCard {
      * Mirrors mMaxAlpha and mIsDlsMode and feeds mCurrentAlpha (not stock.getAlpha()) so the
      * alpha is never multiplied by mMaxAlpha twice (e.g. 0.3 * 0.3 = 0.09 on no-blur tablets).
      */
-    private static void mirrorBackground(View mine, Object stockObj) {
+    private static void mirrorBackground(Card c, Object stockObj) {
+        View mine = c.background;
         if (mine == null || !(stockObj instanceof View)) return;
         View stock = (View) stockObj;
         boolean visible = stock.getVisibility() == View.VISIBLE;
@@ -662,11 +686,12 @@ final class NotiCard {
         if (dirty || mine.getAlpha() != viewAlpha || BG_CURRENT_ALPHA.getFloat(mine, -1f) != fraction) {
             mine.setAlpha(fraction);
         }
-        if (visible && viewAlpha > 0f && mine.getBackground() == null) {
-            Drawable bg = stock.getBackground();
-            if (bg != null && bg.getConstantState() != null) {
-                mine.setBackground(bg.getConstantState().newDrawable(mine.getResources()));
-            }
+        // Stock sets a new drawable whenever the color changes: with the theme, or with the
+        // wallpaper on tablets without live blur.
+        Drawable bg = stock.getBackground();
+        if (visible && viewAlpha > 0f && bg != c.stockBackground && bg != null && bg.getConstantState() != null) {
+            c.stockBackground = bg;
+            mine.setBackground(bg.getConstantState().newDrawable(mine.getResources()));
         }
     }
 
@@ -731,7 +756,8 @@ final class NotiCard {
             if (area.getVisibility() == View.VISIBLE) area.setVisibility(View.INVISIBLE);
             footerHidden = true;
         } else if (footerHidden) {
-            area.setVisibility(View.VISIBLE);
+            // GONE is stock's own choice: the lock screen shows icons in this place.
+            if (area.getVisibility() == View.INVISIBLE) area.setVisibility(View.VISIBLE);
             footerHidden = false;
         }
     }
