@@ -1,0 +1,30 @@
+name: Feature request / 기능 요청
+description: Something you would like Tab Quick Panel to do. / 모듈에 있었으면 하는 기능을 적어 주세요.
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        One feature per issue, please. I build this for the tablet I use, so I can't add everything.
+
+        이슈 하나에 기능 하나만 적어 주세요. 제가 쓰는 태블릿에 맞춰 만드는 모듈이라 요청을 다 넣지는 못합니다.
+  - type: textarea
+    id: feature
+    attributes:
+      label: What should it do? / 어떤 기능인가요?
+      description: A screenshot or a drawing helps. Hide personal information. / 스크린샷이나 그림이 있으면 좋습니다. 개인정보는 가려 주세요.
+    validations:
+      required: true
+  - type: textarea
+    id: reason
+    attributes:
+      label: When would you use it, and how do you do it now? / 언제 쓰고, 지금은 어떻게 하고 있나요?
+    validations:
+      required: true
+  - type: input
+    id: device
+    attributes:
+      label: Tablet model and One UI version / 기종과 One UI 버전
+      placeholder: "Galaxy Tab S9 Ultra (SM-X910), One UI 9.0"
+    validations:
+      required: true

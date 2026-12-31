@@ -226,10 +226,10 @@ Or pass environment variables: `TABQP_KEYSTORE_PATH`, `TABQP_KEYSTORE_PASSWORD`,
 
 ## Contributing
 
-**Bug reports, translations, and Pull Requests are welcome.**
+**Bug reports, feature requests, translations, and Pull Requests are welcome.**
 
 - **Bug Reports:** Please [open an issue](https://github.com/hyeok-yoo/oneui-tab-quickpanel/issues/new/choose) and fill in the form, one bug per issue. Before reporting, turn off other mods that touch System UI and check whether the bug is still there (please redact any personal info from screenshots/logs).
-- **Feature Requests:** Not accepted. This is a personal project built around the tablet I use myself, so issues asking for new features will be closed. The source is open, so you are free to fork it or send a Pull Request.
+- **Feature Requests:** Use the [feature request form](https://github.com/hyeok-yoo/oneui-tab-quickpanel/issues/new/choose), one feature per issue. This is a personal project built around the tablet I use myself, so I can't add everything.
 - **Translations:** Adding or refining `app/src/main/res/values-<lang>/strings.xml` is always appreciated.
 - **Pull Requests:** Feel free to open an issue first for larger layout/hook changes so we can align on design. Keep PRs focused and avoid introducing extra Gradle dependencies unless necessary.
 

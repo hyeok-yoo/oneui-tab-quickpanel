@@ -1,14 +1,13 @@
 name: Bug report / 버그 제보
-description: Something Tab Quick Panel does wrong. / 모듈이 잘못 동작하는 문제만 받습니다.
+description: Something Tab Quick Panel does wrong. / 모듈이 잘못 동작하는 문제를 적어 주세요.
 labels: [bug]
 body:
   - type: markdown
     attributes:
       value: |
-        This tracker is for bugs only. Feature requests are not accepted and will be closed.
-        One bug per issue, please.
+        One bug per issue, please. For new features, use the feature request form.
 
-        버그만 받습니다. 기능 요청은 받지 않고, 올라오면 닫습니다. 이슈 하나에 버그 하나만 적어 주세요.
+        이슈 하나에 버그 하나만 적어 주세요. 새 기능은 기능 요청 양식에 적어 주세요.
   - type: input
     id: module
     attributes:

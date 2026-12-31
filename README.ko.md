@@ -201,10 +201,10 @@ keyPassword=***
 
 ## 기여 안내
 
-**버그 제보, 번역, Pull Request를 환영합니다.**
+**버그 제보, 기능 요청, 번역, Pull Request를 환영합니다.**
 
 - **버그 제보:** [이슈 양식](https://github.com/hyeok-yoo/oneui-tab-quickpanel/issues/new/choose)을 채워 주세요. 이슈 하나에 버그 하나만 적어 주세요. 올리기 전에 System UI를 건드리는 다른 모듈을 끄고도 생기는지 확인해 주세요(스크린샷·로그에 개인정보가 포함되지 않도록 주의해 주세요).
-- **기능 요청:** 받지 않습니다. 제가 쓰는 태블릿에 맞춰 만드는 개인 프로젝트라, 새 기능을 요청하는 이슈는 닫습니다. 소스가 공개돼 있으니 포크하거나 Pull Request를 보내셔도 됩니다.
+- **기능 요청:** [기능 요청 양식](https://github.com/hyeok-yoo/oneui-tab-quickpanel/issues/new/choose)에 기능 하나씩 적어 주세요. 제가 쓰는 태블릿에 맞춰 만드는 개인 프로젝트라 요청을 다 넣지는 못합니다.
 - **번역 기여:** `app/src/main/res/values-<언어코드>/strings.xml` 추가·개선 PR을 언제든 환영합니다.
 - **Pull Request:** 큰 레이아웃 변경이나 새 훅 추가는 먼저 Issue로 방향을 공유해 주시면 더 수월하게 반영할 수 있습니다. 가능한 한 불필요한 외부 Gradle 의존성 추가는 지양해 주세요.
 
