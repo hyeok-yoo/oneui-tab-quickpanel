@@ -432,6 +432,9 @@ public final class SettingsActivity extends Activity {
         addSwitchRow(quickPanel, Key.TILE_BOX_8COL, R.string.pref_tilebox_8col_title, R.string.pref_tilebox_8col_desc);
         quickPanel.addView(divider());
         addSwitchRow(quickPanel, Key.ENLARGE_UI, R.string.pref_enlarge_ui_title, R.string.pref_enlarge_ui_desc);
+        quickPanel.addView(divider());
+        addSwitchRow(quickPanel, Key.KEEP_MEDIA_SIZE,
+                R.string.pref_keep_media_title, R.string.pref_keep_media_desc);
         parent.addView(spacer(18));
 
         LinearLayout safety = addSection(parent, R.string.sec_safety);

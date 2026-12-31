@@ -42,6 +42,7 @@ public class MainHook implements IXposedHookLoadPackage {
         install("PanelBlur", () -> PanelBlur.install(cl));
         install("NotiCard", () -> NotiCard.install(cl));
         if (Prefs.enlargeUi()) install("UiScale", () -> UiScale.install(cl));
+        if (Prefs.keepMediaSize()) install("MediaSize", () -> MediaSize.install(cl));
         install("TwoColumn", () -> TwoColumn.install(cl));
         install("RowBackgroundFix", () -> RowBackgroundFix.install(cl));
         if (land8) {

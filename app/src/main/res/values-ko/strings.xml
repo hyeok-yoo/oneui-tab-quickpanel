@@ -44,6 +44,8 @@
     <string name="pref_tilebox_8col_desc">타일 박스 한 줄을 10칸 대신 8칸으로 배치해 버튼을 더 여유롭게 표시합니다.</string>
     <string name="pref_enlarge_ui_title">헤더 버튼 · 원형 타일 크기 확대</string>
     <string name="pref_enlarge_ui_desc">대화면에 맞춰 상단 헤더 버튼을 1.3배, 가로 원형 타일을 1.2배로 키웁니다.</string>
+    <string name="pref_keep_media_title">미디어 플레이어 크기 유지</string>
+    <string name="pref_keep_media_desc">재생 중이 아닐 때도 미디어 플레이어를 설정한 크기로 유지합니다. 순정은 넓은 플레이어를 한 줄로 줄입니다.</string>
 
     <string name="sec_safety">안정성 및 정보</string>
     <string name="pref_safe_mode_title">크래시 루프 자동 보호 (세이프 모드)</string>

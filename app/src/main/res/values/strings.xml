@@ -47,6 +47,8 @@
     <string name="pref_tilebox_8col_desc">Display 8 tiles per row inside the tile box instead of 10 for larger touch targets.</string>
     <string name="pref_enlarge_ui_title">Enlarge header buttons &amp; round tiles</string>
     <string name="pref_enlarge_ui_desc">Scale header action buttons by 1.3x and landscape round tiles by 1.2x for large tablet screens.</string>
+    <string name="pref_keep_media_title">Keep media player size</string>
+    <string name="pref_keep_media_desc">Keep the media player at the size you set when nothing is playing. Stock shrinks wide players to one row.</string>
 
     <string name="sec_safety">Reliability &amp; Info</string>
     <string name="pref_safe_mode_title">Crash-loop safe mode</string>

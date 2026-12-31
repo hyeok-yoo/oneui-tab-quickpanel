@@ -25,6 +25,7 @@ final class Prefs {
         LANDSCAPE_8COL("landscape_8col", true, true, ENABLED),
         TILE_BOX_8COL("tile_box_8col", true, true, LANDSCAPE_8COL),
         ENLARGE_UI("enlarge_ui", true, true, ENABLED),
+        KEEP_MEDIA_SIZE("keep_media_size", false, true, ENABLED),
         SAFE_MODE_GUARD("safe_mode_guard", true, true, ENABLED);
 
         final String key;
@@ -97,6 +98,7 @@ final class Prefs {
     static boolean landscape8Col() { return on(Key.LANDSCAPE_8COL); }
     static boolean tileBox8Col() { return on(Key.TILE_BOX_8COL); }
     static boolean enlargeUi() { return on(Key.ENLARGE_UI); }
+    static boolean keepMediaSize() { return on(Key.KEEP_MEDIA_SIZE); }
 
     private Prefs() {}
 }
