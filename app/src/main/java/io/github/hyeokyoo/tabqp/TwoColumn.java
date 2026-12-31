@@ -25,7 +25,8 @@ import de.robv.android.xposed.XposedHelpers;
  *  D    the content height (scroll range) is the taller column,
  *  E    hit-testing also checks x,
  *  F    group children always keep translationX = 0 relative to their summary row (fixes
- *       auto-grouped / heads-up rows keeping a stale column offset and overlapping the center).
+ *       auto-grouped / heads-up rows keeping a stale column offset and overlapping the center),
+ *  G    the column offset is taken off a row before stock can mistake it for a swipe (#7).
  * On by default; `adb shell setprop debug.tabqp.twocol 0` turns it off. Repeated errors trip
  * it off until SystemUI restarts.
  */
@@ -83,7 +84,7 @@ final class TwoColumn {
     static volatile boolean placed;
     static volatile int colW, gap;
     static volatile float maxBottom = Float.NaN; // NSSL coords, bottom of the taller column
-    private static int consecutiveErrors;
+    private static int consecutiveErrors, quickReopens;
     private static long propCheckedAt;
     private static boolean propOn;
     private static Class<?> rowClass, decorClass, viewStateClass;
@@ -225,10 +226,36 @@ final class TwoColumn {
                 if (param.args[0] instanceof View) clearRowX((View) param.args[0]);
             }
         });
+
+        // G. Whenever the panel opens or closes, stock switches between moving the whole row and
+        //    moving only its content, and carries a swipe in progress from one to the other. Our
+        //    offset used to survive closing for a few frames; when the panel was pulled again
+        //    within them, stock took it for a swipe and shifted the content by it, and place()
+        //    moved the row by the same amount once more. place() sets the offset again by itself.
+        //    Stock also calls this for every row it adds: one that was out of the stack while the
+        //    columns were cleared comes back with its old offset. While the columns are shown the
+        //    offset stays, or a row that only changes its order would slide in from the center.
+        XposedHelpers.findAndHookMethod(rowClass, "setDismissUsingRowTranslationX", boolean.class, boolean.class,
+                new XC_MethodHook() {
+                    @Override
+                    protected void beforeHookedMethod(MethodHookParam param) {
+                        boolean rowMode = (Boolean) param.args[0], added = (Boolean) param.args[1];
+                        if (added ? isTwoColActive() : !xDirty) return;
+                        clearRowX((View) param.thisObject);
+                        if (!added && !rowMode && quickReopens++ == 0) {
+                            Util.log("panel reopened before the columns were reset");
+                        }
+                    }
+                });
         Util.log("two column hooks installed");
     }
 
     // --- state ---------------------------------------------------------------
+
+    /** Rows still in columns when the panel was pulled again (the #7 case), for {@link Diag}. */
+    static int quickReopens() {
+        return quickReopens;
+    }
 
     static boolean isMeasuredTwoCol() {
         return measuredTwoCol && !tripped;
