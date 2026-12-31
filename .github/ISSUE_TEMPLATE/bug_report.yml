@@ -14,7 +14,7 @@ body:
     attributes:
       label: Module version / 모듈 버전
       description: Check that it is the latest release first. / 최신 버전인지 먼저 확인해 주세요.
-      placeholder: "0.2.3"
+      placeholder: "0.2.4"
     validations:
       required: true
   - type: input
