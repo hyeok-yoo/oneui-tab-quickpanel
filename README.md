@@ -138,6 +138,7 @@ Two-pane tablet interface with a real-time interactive preview canvas, **Master 
   - Unlocks Samsung's separate landscape Quick Panel editor so Landscape and Portrait layouts stay completely independent.
   - Changes the tile box from 10 to 8 tiles per row and scales header buttons (`1.3x`) and landscape round tiles (`1.2x`) for comfortable large-screen ergonomics.
   - Fixes a stock Compose `SpannableGrid` height calculation bug that caused vertical sliders to clip at the bottom.
+  - Optionally keeps the media player at the size you set while nothing is playing (off by default; stock shrinks players 4+ columns wide to one row).
 - **Crash-Loop Safe Mode**
   - Automatically bypasses all hooks if `com.android.systemui` restarts 4+ times within 30 seconds (e.g., after an OS update).
   - Disabling the module or losing temporary root cleanly restores your original stock Quick Panel layout.
@@ -148,11 +149,12 @@ Two-pane tablet interface with a real-time interactive preview canvas, **Master 
 
 | Item | Requirement |
 | :--- | :--- |
-| **Device** | Samsung Galaxy Tab (verified on Galaxy Tab S9 Ultra / `SM-X910`) |
+| **Device** | Developed and tested on the **Galaxy Tab S9 Ultra** (`SM-X910`). Other One UI 9 tablets are supported on a best-effort basis: layout bugs get fixed, but smoothness is only checked on the S9 Ultra |
 | **OS** | **One UI 9.0+ (Android 17)** with Compose Quick Settings |
 | **Unsupported OS** | One UI 8.0 / 8.5 and earlier (View-based Quick Settings) |
 | **Xposed Framework** | LSPosed / Vector (Xposed API 93+ with `xposedsharedprefs`) |
 | **Target Scope** | `com.android.systemui` only |
+| **Not Supported** | Use together with other mods that change the quick panel or force live blur |
 | **Stock Prerequisite** | Enable **Separate** notifications & quick settings in stock Quick Panel settings |
 
 ---
@@ -215,6 +217,7 @@ Or pass environment variables: `TABQP_KEYSTORE_PATH`, `TABQP_KEYSTORE_PASSWORD`,
 | `DefaultLandscape` / `GridStore` | Seeds the initial landscape grid from the user's portrait layout; DataStore protobuf reader |
 | `GridHeightFix` | Fixes Compose `SpannableGrid` negative-delta bottom clipping for vertical sliders |
 | `UiScale` | Scales header action buttons (`1.3x`) and landscape round tiles (`1.2x`) |
+| `MediaSize` | Keeps the media player at its full size while nothing is playing (optional) |
 | `Deopt` / `Diag` | ART deoptimization for speed-compiled firmware; one-line diagnostics in the Xposed log |
 | `FieldRef` / `ResRef` / `Stock` / `Util` | Cached reflection and resource handles, shared stock class names, small helpers |
 | `Prefs` / `SettingsActivity` / `DualShadePreviewView` | `xposedsharedprefs` bridge and native One UI tablet settings UI with live preview |
@@ -223,9 +226,10 @@ Or pass environment variables: `TABQP_KEYSTORE_PATH`, `TABQP_KEYSTORE_PASSWORD`,
 
 ## Contributing
 
-**Bug reports, feature ideas, translations, and Pull Requests are very welcome!**
+**Bug reports, translations, and Pull Requests are welcome.**
 
-- **Bug Reports:** Please open an [Issue](https://github.com/hyeok-yoo/oneui-tab-quickpanel/issues) with your **Galaxy Tab model**, **One UI / Android version**, **LSPosed or Vector version**, steps to reproduce, and relevant `TabQP` module logs (please redact any personal info from screenshots/logs).
+- **Bug Reports:** Please [open an issue](https://github.com/hyeok-yoo/oneui-tab-quickpanel/issues/new/choose) and fill in the form, one bug per issue. Before reporting, turn off other mods that touch System UI and check whether the bug is still there (please redact any personal info from screenshots/logs).
+- **Feature Requests:** Not accepted. This is a personal project built around the tablet I use myself, so issues asking for new features will be closed. The source is open, so you are free to fork it or send a Pull Request.
 - **Translations:** Adding or refining `app/src/main/res/values-<lang>/strings.xml` is always appreciated.
 - **Pull Requests:** Feel free to open an issue first for larger layout/hook changes so we can align on design. Keep PRs focused and avoid introducing extra Gradle dependencies unless necessary.
 

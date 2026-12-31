@@ -1,0 +1,88 @@
+name: Bug report / 버그 제보
+description: Something Tab Quick Panel does wrong. / 모듈이 잘못 동작하는 문제만 받습니다.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        This tracker is for bugs only. Feature requests are not accepted and will be closed.
+        One bug per issue, please.
+
+        버그만 받습니다. 기능 요청은 받지 않고, 올라오면 닫습니다. 이슈 하나에 버그 하나만 적어 주세요.
+  - type: input
+    id: module
+    attributes:
+      label: Module version / 모듈 버전
+      description: Check that it is the latest release first. / 최신 버전인지 먼저 확인해 주세요.
+      placeholder: "0.2.3"
+    validations:
+      required: true
+  - type: input
+    id: device
+    attributes:
+      label: Tablet model and One UI build / 기종과 One UI 빌드
+      placeholder: "Galaxy Tab S9 Ultra (SM-X910), One UI 9.0, build number"
+    validations:
+      required: true
+  - type: input
+    id: framework
+    attributes:
+      label: Xposed framework and version / Xposed 프레임워크와 버전
+      placeholder: "Vector 2.2"
+    validations:
+      required: true
+  - type: textarea
+    id: others
+    attributes:
+      label: Other mods that touch System UI / System UI를 건드리는 다른 모듈
+      description: >-
+        Xposed, KernelSU and Magisk modules, forced live blur, themes, Good Lock modules. Write "none" if there are none.
+        / Xposed·KernelSU·Magisk 모듈, 라이브 블러 강제, 테마, 굿락 모듈. 없으면 "없음".
+    validations:
+      required: true
+  - type: dropdown
+    id: isolated
+    attributes:
+      label: Does it still happen with those mods turned off? / 그 모듈들을 꺼도 생기나요?
+      options:
+        - "Yes, or I have none / 예, 또는 다른 모듈 없음"
+        - "No, it goes away / 아니요, 사라짐"
+        - "Not tested / 확인 안 함"
+    validations:
+      required: true
+  - type: dropdown
+    id: stock
+    attributes:
+      label: Does it still happen with the master switch off and System UI restarted? / 마스터 스위치를 끄고 System UI를 재시작해도 생기나요?
+      options:
+        - "No, only with Tab Quick Panel on / 아니요, 이 모듈을 켤 때만"
+        - "Yes, stock does it too / 예, 순정에서도 생김"
+        - "Not tested / 확인 안 함"
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce / 재현 방법
+      description: Include orientation, and whether the tablet was locked. / 화면 방향과 잠금 여부도 적어 주세요.
+      placeholder: |
+        1.
+        2.
+        3.
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: What happens, and what you expected / 실제 결과와 기대한 결과
+      description: Screenshots help. Hide personal information. / 스크린샷이 있으면 좋습니다. 개인정보는 가려 주세요.
+    validations:
+      required: true
+  - type: textarea
+    id: log
+    attributes:
+      label: Log lines containing "TabQP" / "TabQP"가 들어간 로그
+      description: >-
+        From the LSPosed / Vector log, right after opening the panel twice.
+        / 패널을 두 번 연 직후 LSPosed·Vector 로그에서 복사해 주세요.
+      render: text
